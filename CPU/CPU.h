@@ -258,6 +258,7 @@ void cpu_RST_00(); //0xC7
 void cpu_RET_Z(); //0xC8
 void cpu_RET(); //0xC9
 void cpu_JP_Z_nn(); //0xCA
+void cpu_CB_Prefix();//0xCB
 void cpu_CALL_Z_nn(); //0xCC
 void cpu_CALL_nn(); //0xCD
 void cpu_ADC_A_n(); //0xCE
@@ -299,3 +300,17 @@ void cpu_LD_A_nn(); //0xFA
 void cpu_EI(); //0xFB
 void cpu_CP_A_n(); //0xFE
 void cpu_RST_38(); //0xFF
+
+void CB_RLC();
+void CB_RRC();
+void CB_RL();
+void CB_RR();
+void CB_SLA();
+void CB_SRA();
+void CB_SWAP();
+void CB_SRL();
+void CB_SET();
+void CB_RES();
+void CB_BIT();
+
+

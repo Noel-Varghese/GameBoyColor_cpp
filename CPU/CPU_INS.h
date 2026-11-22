@@ -10,13 +10,12 @@ static inline bool flag_c(){ return (registers.F & FLAG_C) != 0; }
 
 static uint8_t mem_read(uint16_t address){
   core_advance_cpu_clock(4);//explain how many T-cycles are consumed  
-  return cart->read(address);//reads a byte from the memory
+  return MemoryBus_read(address);//reads a byte from the memory
 }
 
 static void mem_write(uint16_t address, uint8_t value){
   core_advance_cpu_clock(4);
-  (void)address;
-  (void)value;//send the data to the memory bus; TO BE CONTINUED ONCE MEMORY_BUS.h/.cpp is done
+  MemoryBus_write(address, value);//send the data to the memory bus; TO BE CONTINUED ONCE MEMORY_BUS.h/.cpp is done
 }
 
 static uint8_t fetch8(){
@@ -147,7 +146,7 @@ static void DEC8(uint8_t i){
   uint8_t v = get_r8(i);
   uint8_t r = (uint8_t)(v - 1);
   set_r8(i, r);
-  setFlagz(r == 0, true, (v & 0x0F) == 0x0F, flag_c());
+  setFlagz(r == 0, true, (v & 0x0F) == 0x00, flag_c());
 }
 
 //for the 16-bit adds
@@ -282,3 +281,65 @@ static void RST(uint8_t target){
   push16(registers.PC);
   registers.PC = target;
 }
+
+//CB_Prefix
+static void RLC(uint8_t& r){//rotate left circular
+  uint8_t c = r >> 7;
+  r = (uint8_t)((r << 1) | c);
+  setFlagz(r == 0, false, false, c);
+}
+
+static void RRC(uint8_t& r){//rotate right circular
+  uint8_t c = r & 1;
+  r = (uint8_t)((r >> 1) | (c << 7));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void RL(uint8_t& r){//rotate left
+  uint8_t c = r >> 7;
+  r = (uint8_t)((r << 1) | (flag_c() ? 1:0));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void RR(uint8_t& r){//rotate right
+  uint8_t c = r & 1;
+  r = (uint8_t)((r >> 1) | (flag_c() ? 0x80 : 0));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void SLA(uint8_t& r){//Shift Left Arithmatic
+  uint8_t c = r >> 7;
+  r = (uint8_t)(r << 1);
+  setFlagz(r == 0, false, false, c);
+}
+
+static void SRA(uint8_t& r){//Shift right arithmatic
+  uint8_t c = r & 1;
+  r = (uint8_t)((r >> 1) | (r & 0x80));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void SWAP(uint8_t& r){//exchanges the upper 4 bits(higher nibble) with the lower 4 bit(low nibble)
+  r = (uint8_t)((r << 4) | (r >> 4));
+  setFlagz(r == 0, false, false, false);
+}
+
+static void SRL(uint8_t& r){//Shift Right Logical
+  uint8_t c = r & 1;
+  r = (uint8_t)(r >> 1);
+  setFlagz(r == 0, false, false, c);
+}
+
+static void BIT(uint8_t bit, uint8_t r){//Tests a specific bit in a registry or memory location without modifying it
+  setFlagz((r & (1 << bit)) == 0, false, true, flag_c());
+}
+
+static void RES(uint8_t bit, uint8_t& r){//resets a bit or a specific memory location
+  r = (uint8_t)(r & ~(1 << bit));
+}
+
+static void SET(uint8_t bit, uint8_t& r){//sets a bit or a specific memory location
+  r = (uint8_t)(r | (1 << bit));
+}
+
+

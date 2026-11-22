@@ -2,6 +2,7 @@
 #include "CPU_REG.h"
 #include "../HEART/heart.h"
 #include "../Cartridge/Cartridge.h"
+#include "../Memory/MemoryBus.h"
 #include "../Log/logger.h"
 #include <cstdio>
 #include <string>
@@ -13,6 +14,7 @@ static CPU_EXE_OP current_exec = nullptr;
 static GBModel model = GBModel::AUTO;
 static bool ime = false;
 static uint8_t ime_delay = 0;
+static uint8_t cb_opcode = 0;
 
 void CPU_set_model(GBModel m){
   model = m;
@@ -120,8 +122,8 @@ void cpu_INC_B() {
 void cpu_DEC_B() {
   DEC8(dest_r8());
 } //0x05
-void cpu_RLCA() {ROTATE_RLCA();} //0x07
 void cpu_LD_B_n() { set_r8(dest_r8(), fetch8()); } //0x06
+void cpu_RLCA() {ROTATE_RLCA();} //0x07
 void cpu_LD_a16_SP() {
   uint16_t address = fetch16();
   mem_write(address, registers.SP & 0xFF);
@@ -437,3 +439,76 @@ void cpu_CP_A_n() {
   ALU_SUB(fetch8(), false, false);
 } //0xFE
 void cpu_RST_38() {RST(0x38);} //0xFF   
+
+
+//0xCB
+void cpu_CB_Prefix(){
+  cb_opcode = fetch8();
+  CB_Prefix[cb_opcode].exe();
+}
+
+void CB_RLC(){
+  uint8_t v = get_r8(cb_opcode);
+  RLC(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RRC(){
+  uint8_t v = get_r8(cb_opcode);
+  RRC(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RL(){
+  uint8_t v = get_r8(cb_opcode);
+  RL(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RR(){
+  uint8_t v = get_r8(cb_opcode);
+  RR(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SLA(){
+  uint8_t v = get_r8(cb_opcode);
+  SLA(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SRA(){
+  uint8_t v = get_r8(cb_opcode);
+  SRA(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SWAP(){
+  uint8_t v = get_r8(cb_opcode);
+  SWAP(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SRL(){
+  uint8_t v = get_r8(cb_opcode);
+  SRL(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_BIT(){
+  BIT((cb_opcode >> 3) & 0x70, get_r8(cb_opcode));
+}
+
+void CB_SET(){
+  uint8_t v = get_r8(cb_opcode);
+  SET((cb_opcode >> 3) & 0x70, v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RES(){
+  uint8_t v = get_r8(cb_opcode);
+  RES((cb_opcode >> 3) & 0x70, v);
+  set_r8(cb_opcode, v);
+}
+
+
