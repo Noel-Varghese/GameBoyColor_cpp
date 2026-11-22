@@ -14,6 +14,7 @@ static CPU_EXE_OP current_exec = nullptr;
 static GBModel model = GBModel::AUTO;
 static bool ime = false;
 static uint8_t ime_delay = 0;
+static uint8_t cb_opcode = 0;
 
 void CPU_set_model(GBModel m){
   model = m;
@@ -438,3 +439,76 @@ void cpu_CP_A_n() {
   ALU_SUB(fetch8(), false, false);
 } //0xFE
 void cpu_RST_38() {RST(0x38);} //0xFF   
+
+
+//0xCB
+void cpu_CB_Prefix(){
+  cb_opcode = fetch8();
+  CB_Prefix[cb_opcode].exe();
+}
+
+void CB_RLC(){
+  uint8_t v = get_r8(cb_opcode);
+  RLC(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RRC(){
+  uint8_t v = get_r8(cb_opcode);
+  RRC(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RL(){
+  uint8_t v = get_r8(cb_opcode);
+  RL(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RR(){
+  uint8_t v = get_r8(cb_opcode);
+  RR(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SLA(){
+  uint8_t v = get_r8(cb_opcode);
+  SLA(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SRA(){
+  uint8_t v = get_r8(cb_opcode);
+  SRA(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SWAP(){
+  uint8_t v = get_r8(cb_opcode);
+  SWAP(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_SRL(){
+  uint8_t v = get_r8(cb_opcode);
+  SRL(v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_BIT(){
+  BIT((cb_opcode >> 3) & 0x70, get_r8(cb_opcode));
+}
+
+void CB_SET(){
+  uint8_t v = get_r8(cb_opcode);
+  SET((cb_opcode >> 3) & 0x70, v);
+  set_r8(cb_opcode, v);
+}
+
+void CB_RES(){
+  uint8_t v = get_r8(cb_opcode);
+  RES((cb_opcode >> 3) & 0x70, v);
+  set_r8(cb_opcode, v);
+}
+
+
