@@ -281,3 +281,65 @@ static void RST(uint8_t target){
   push16(registers.PC);
   registers.PC = target;
 }
+
+//CB_Prefix
+static void RLC(uint8_t& r){//rotate left circular
+  uint8_t c = r >> 7;
+  r = (uint8_t)((r << 1) | c);
+  setFlagz(r == 0, false, false, c);
+}
+
+static void RRC(uint8_t& r){//rotate right circular
+  uint8_t c = r & 1;
+  r = (uint8_t)((r >> 1) | (c << 7));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void RL(uint8_t& r){//rotate left
+  uint8_t c = r >> 7;
+  r = (uint8_t)((r << 1) | (flag_c() ? 1:0));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void RR(uint8_t& r){//rotate right
+  uint8_t c = r & 1;
+  r = (uint8_t)((r >> 1) | (flag_c() ? 0x80 : 0));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void SLA(uint8_t& r){//Shift Left Arithmatic
+  uint8_t c = r >> 7;
+  r = (uint8_t)(r << 1);
+  setFlagz(r == 0, false, false, c);
+}
+
+static void SRA(uint8_t& r){//Shift right arithmatic
+  uint8_t c = r & 1;
+  r = (uint8_t)((r >> 1) | (r & 0x80));
+  setFlagz(r == 0, false, false, c);
+}
+
+static void SWAP(uint8_t& r){//exchanges the upper 4 bits(higher nibble) with the lower 4 bit(low nibble)
+  r = (uint8_t)((r << 4) | (r >> 4));
+  setFlagz(r == 0, false, false, false);
+}
+
+static void SRL(uint8_t& r){//Shift Right Logical
+  uint8_t c = r & 1;
+  r = (uint8_t)(r >> 1);
+  setFlagz(r == 0, false, false, c);
+}
+
+static void BIT(uint8_t bit, uint8_t r){//Tests a specific bit in a registry or memory location without modifying it
+  setFlagz((r & (1 << bit)) == 0, false, true, flag_c());
+}
+
+static void RES(uint8_t bit, uint8_t& r){//resets a bit or a specific memory location
+  r = (uint8_t)(r & ~(1 << bit));
+}
+
+static void SET(uint8_t bit, uint8_t& r){//sets a bit or a specific memory location
+  r = (uint8_t)(r | (1 << bit));
+}
+
+
