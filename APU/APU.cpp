@@ -140,3 +140,107 @@ static void update_digital(){//generate channel outputs
   }
   digital[3] = (noise.enabled && noise.dac) ? (uint8_t)((~noise.LFSR & 1) * noise.volume):0;
 }
+
+static void recompute_mix(){
+  update_digital();//updates the digital values
+  if(!power){
+    mix_lft = 0.f;
+    mix_rght = 0.f;
+    return;
+  }
+  bool dac[4] = {sq1.dac, sq2.dac, wav.dac, noise.dac};//checks if dacs are enabled
+  uint8_t pan = R(0xFF25);//reads the stereo router register
+  uint8_t vol = R(0xFF24);//read volume FF24 == NR50
+  /*
+    bits 4-6 -> left volume
+    bits 0-2 -> right volume
+   */
+  float lft = 0.f, rght = 0.f;
+  for(int i = 0; i < 4; i++){//loops through the channel
+    float analog = dac[i] ? (digital[i] / 7.5f - 1.f) : 0.f;
+    if(pan & (0x10 << i)) lft += analog;
+    if(pan & (0x01 << i)) rght += analog;
+  }
+  mix_lft = lft * (float)(((vol >> 4) & 7) + 1)/8.f/4.f;//apply master volume
+  mix_rght = rght * (float)((vol & 7) + 1)/8.f/4.f;//master volume
+}
+
+static void flush_audio(){
+  if(stream){
+    int queue = SDL_GetAudioStreamQueued(stream);
+    if(queue < kMaxQueuedBytes) SDL_PutAudioStreamData(stream, out_buffer, out_count * 2 * (int)sizeof(float));
+  }
+  out_count = 0;
+}
+
+static void emit_sample(){
+  //accumulating audio over time
+  float left = sum_lft / (float)sample_cycles;
+  float right = sum_rght/ (float)sample_cycles;
+  //DC blocking filter
+  float out_lft = left - cap_lft;
+  float out_rght = right - cap_rght;
+  //update capacitor state
+  cap_lft = left - out_lft * charge_factor;
+  cap_rght = right - out_rght * charge_factor;
+  out_buffer[out_count * 2] = out_lft;
+  out_buffer[out_count * 2+1] = out_rght;
+  out_count++;
+  sum_lft = 0.f;
+  sum_rght = 0.f;
+  sample_cycles = 0;
+  //flush the buffer when full
+  if(out_count == kChunkFrames) flush_audio();
+}
+
+//APU timing engine
+static void run_cycles(uint32_t n){
+  while(n > 0){
+    uint32_t step = n;
+    uint32_t toSample = (kCPUClock - sample_acc + kSampleRate - 1)/ kSampleRate;
+    if(toSample < step) step = toSample;
+    if((uint32_t)sq1.timer < step) step = (uint32_t)sq1.timer;
+    if((uint32_t)sq2.timer < step) step = (uint32_t)sq2.timer;
+    if((uint32_t)wav.timer < step) step = (uint32_t)wav.timer;
+    if((uint32_t)noise.timer < step) step = (uint32_t)noise.timer;
+
+    sum_lft += mix_lft * (float)step;
+    sum_rght += mix_rght * (float)step;
+    sample_cycles += step;
+    sample_acc += step;
+    //timers count down according to the cycles advanced
+    sq1.timer -= (uint32_t)step;
+    sq2.timer -= (uint32_t)step;
+    wav.timer -= (uint32_t)step;
+    noise.timer -= (uint32_t)step;
+
+    bool changed = false;
+    if(sq1.timer == 0){
+      sq1.timer = square_period(sq1_freq());
+      sq1.duty_pos = (uint8_t)((sq1.duty_pos + 1) & 7);
+      changed = true;
+    }
+    if(sq2.timer == 0){
+      sq2.timer = square_period(sq2_freq());
+      sq2.duty_pos = (uint8_t)((sq2.duty_pos + 1) & 7);
+      changed = true;
+    }
+    if(wav.timer == 0){
+      wav.timer = wave_period(wave_freq());
+      wav.pos = (uint8_t)((wav.pos + 1) & 31);
+      changed = true;
+    }
+    if(noise.timer == 0){
+      noise.timer = noise_period();
+      if((R(0xFF22) >> 4) < 14) clock_lfsr();
+      changed = true;
+    }
+    if(changed) recompute_mix();
+    if(sample_acc >= kCPUClock){
+      sample_acc -= kCPUClock;
+      emit_sample();
+    }
+    n -= step;
+  }
+}
+
