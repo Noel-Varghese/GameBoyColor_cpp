@@ -1,7 +1,10 @@
 #include "APU.h"
 #include "../Log/logger.h"
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_audio.h>
 #include <cmath>
+#include <codecvt>
+#include <cstdint>
 #include <cstring>
 
 static const uint32_t kCPUClock = 4194304;//the master clock;everything derives the timing from this
@@ -244,3 +247,178 @@ static void run_cycles(uint32_t n){
   }
 }
 
+static void LoadPowerUpState(){
+  memset(regs, 0, sizeof(regs));//initialize sound registers
+  memcpy(regs, kPowerUpRegs, sizeof(kPowerUpRegs));//copies data from one memory location to another
+  memset(&sq1, 0, sizeof(sq1));//reset
+  memset(&sq2, 0, sizeof(sq2));//reset
+  memset(&wav, 0, sizeof(wav));//reset
+  memset(&noise, 0, sizeof(noise)); // reset
+  // initialize channel
+  sq1.enabled = true;
+  sq1.dac = true;
+  sq1.env_timer = 8;
+  sq1.timer = square_period(sq1_freq());
+  //initialize remaining channels
+  sq2.timer = square_period(sq2_freq());
+  wav.timer = wave_period(wave_freq());
+  noise.timer = noise_period();
+  noise.LFSR = 0x7FFF;
+  power = true;
+  sweepEnabled = false;
+  sweep_negate_used = false;
+}
+
+void APU_init(bool cgb) {
+  cgb_mode = cgb;//checks the hardware model
+  memset(wave_RAM, 0, sizeof(wave_RAM));
+  LoadPowerUpState();//initializes the sound hardware
+  charge_factor = (float)std::pow(cgb ? 0.998943 : 0.999958,
+                                  (double)kCPUClock / (double)kSampleRate);
+  //reset audio timing
+  sample_acc = 0;
+  sample_cycles = 0;
+  sum_lft = 0.f;
+  sum_rght = 0.f;
+  out_count = 0;
+  recompute_mix();
+  cap_lft = mix_lft;
+  cap_rght = mix_rght;
+
+  SDL_AudioSpec spec;//configure SDL audio
+  spec.format = SDL_AUDIO_F32;//sample
+  spec.channels = 2;
+  spec.freq = (int)kSampleRate;//setting the sample rate
+  stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                     nullptr, nullptr);
+  if (!stream) {
+    Log_WARN(std::string("could not open audio, running without sound") + SDL_GetError());
+  }
+  SDL_ResumeAudioStreamDevice(stream);//start audio playback
+  Log_INFO("audio stream opened: 48000 Hz stereo float");
+}
+
+void APU_ShurDown() {//closes the audio stream
+  if (stream) {
+    SDL_DestroyAudioStream(stream);
+    stream = nullptr;
+  }
+}
+
+void APU_TICK(uint8_t cycles) { run_cycles(cycles); }
+
+static void clock_length() {//once the clock length reaches 0, the channel stops
+  if ((R(0xFF14) & 0x40) && sq1.length > 0 && --sq1.length == 0) {
+    sq1.enabled = false;
+  }
+  if ((R(0xFF19) & 0x40) && sq2.length > 0 && --sq2.length == 0) {
+    sq2.enabled = false;
+  }
+  if ((R(0xFF1E) & 0x40) && wav.length > 0 && --wav.length == 0) {
+    wav.enabled = false;
+  }
+  if ((R(0xFF23) & 0x40) && noise.length > 0 && --noise.length == 0) {
+    noise.enabled = false;
+  }
+}
+
+static void en_step(uint8_t nrx2, uint8_t &volume, uint8_t &timer) {//volume controls
+  uint8_t p = nrx2 & 7;//lower three bits represent the envelop period
+  if (timer > 0 && --timer == 0) {
+    timer = p ? p : 8;
+    if (p) {
+      if (nrx2 & 8) {
+        if (volume < 15)
+          volume++;
+
+      } else if (volume > 0) {
+	volume--;
+      }
+    }
+  }
+}
+
+static uint16_t sweep_calc() {
+  uint8_t nr10 = R(0xFF10);//nr10 is the sweep register
+  uint16_t delta = (uint16_t)(sweep_shadow >> (nr10 & 7));//calculating the frequency change
+  uint16_t res;
+  if (nr10 & 0x08) {
+    res = (uint16_t)(sweep_shadow - delta);//calculates the downward sweep
+    sweep_negate_used = true;
+  } else {
+    res = (uint16_t)(sweep_shadow + delta);//calculates the upward seep
+  }
+  if (res > 2047)
+    sq1.enabled = false;
+  return res;
+}
+
+
+static void sweep_step() {
+  if (sweepTimer > 0 && --sweepTimer == 0) {
+    uint8_t p = (R(0xFF10) >> 4) & 7;
+    sweepTimer = p ? p : 8;
+    if (sweepEnabled && p) {
+      uint16_t res = sweep_calc();
+      if (res <= 2047 && (R(0xFF10) & 7)) {
+        sweep_shadow = res;
+        regs[0x03] = (uint8_t)(res & 0xFF);
+        regs[0x04] = (uint8_t)((regs[0x04] & 0xF8) | (res >> 8));
+	sweep_calc();
+      }
+    }
+  }
+}
+
+void APU_div_event() {
+  if (!power)
+    return;
+  if ((FrameStep & 1) == 0)
+    clock_length();
+  if (FrameStep == 2 || FrameStep == 6)//sweep control
+    sweep_step();
+  if (FrameStep == 7) {
+    if (sq1.enabled) {//updates channel one's envelop
+      en_step(R(0xFF12), sq1.volume, sq1.env_timer);
+    }
+    if (sq2.enabled) {
+      en_step(R(0xFF17), sq2.volume, sq2.env_timer);
+    }
+    if (noise.enabled) {//updates channel 4's envelop
+      en_step(R(0xFF21), noise.volume, noise.env_timer);
+    }
+  }
+  /*
+    he Game Boy Wave channel doesn't have the same volume envelope mechanism as the two pulse channels and noise channel. Its output level is controlled through NR32 instead.
+   */
+  FrameStep = (uint8_t)((FrameStep + 1) & 7);
+  recompute_mix();
+}
+
+uint8_t APU_read(uint16_t address) {
+  if (address >= 0xFF30 && address <= 0xFF3F) {
+    uint8_t idx = (uint8_t)(address - 0xFF30);
+    if (wav.enabled)
+      idx = (uint8_t)(wav.pos >> 1);
+    return wave_RAM[idx];
+  }
+  if (cgb_mode && address == 0xFF76)//FF76 audio register
+    return (uint8_t)(digital[0] | (digital[1] << 4));
+  if (cgb_mode && address == 0xFF77)//cgb audio register
+    return (uint8_t)(digital[2] | (digital[3] << 4));
+  if (address < 0xFF10 || address > 0xFF26)
+    return 0xFF;
+  if (address == 0xFF26) {
+    uint8_t status = (uint8_t)(0x70 | (power ? 0x80 : 0));
+    if (sq1.enabled)
+      status |= 0x01;
+    if (sq2.enabled)
+      status |= 0x02;
+    if (wav.enabled)
+      status |= 0x04;
+    if (noise.enabled)
+      status |= 0x08;
+    return status;
+  }
+  return (uint8_t)(regs[address - 0xFF10] | kReadMask[address - 0xFF10]);
+}
