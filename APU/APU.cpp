@@ -298,7 +298,7 @@ void APU_init(bool cgb) {
   Log_INFO("audio stream opened: 48000 Hz stereo float");
 }
 
-void APU_ShurDown() {//closes the audio stream
+void APU_ShutDown() {//closes the audio stream
   if (stream) {
     SDL_DestroyAudioStream(stream);
     stream = nullptr;
@@ -421,4 +421,202 @@ uint8_t APU_read(uint16_t address) {
     return status;
   }
   return (uint8_t)(regs[address - 0xFF10] | kReadMask[address - 0xFF10]);
+}
+
+static bool nrx4_write(uint8_t value, bool LengthWasEnabled, uint16_t &length,
+                       uint16_t max_length, bool& enabled) {
+  bool lengthNow = (value & 0x40) != 0;
+  bool nextStepSkipsLength = (FrameStep & 1) != 0;
+  if (!LengthWasEnabled && lengthNow && nextStepSkipsLength && length > 0) {
+    length--;
+    if(length == 0 && !(value & 0x80)) enabled = false;
+  }
+  bool trig = (value & 0x80) != 0;
+  if (trig && length == 0) {
+    length = max_length;
+    if (lengthNow && nextStepSkipsLength)
+      length--;
+  }
+  return trig;
+}
+
+static void powerOFF() {
+  memset(regs, 0, sizeof(regs));
+  sq1.enabled = sq2.enabled = wav.enabled = noise.enabled = false;
+  sq1.dac = sq2.dac = wav.dac = noise.dac = false;
+  sweepEnabled = false;
+  power = false;
+}
+
+static void powerON() {
+  power = true;
+  FrameStep = 0;
+  sq1.duty_pos = 0;
+  sq2.duty_pos = 0;
+  wav.pos = 0;
+}
+
+void APU_write(uint16_t add, uint8_t value) {
+  //wave RAM writes to FF30 to FF3F
+  if (add >= 0xFF30 && add <= 0xFF3F) {
+    uint8_t idx = (uint8_t)(add - 0xFF30);
+    if (wav.enabled)
+      idx = (uint8_t)(wav.pos >> 1);
+    wave_RAM[idx] = value;
+    return;
+  }
+  if (add == 0xFF26) { // NR52 APU power control
+                       /*
+			 when the APU is powered off, most sound registers become inaccissible for normal writes, and the sound generated circuitry stops operating
+			*/
+    bool on = (value & 0x80) != 0;
+    if (power && !on)
+      powerOFF();
+    else if (!power && on)
+      powerON();
+    recompute_mix();
+    return;
+  }
+  if (!power || add < 0xFF10 || add > 0xFF25)//prevents writes when APU is powered off
+    return;
+  switch (add) {
+    //NR10 - FF10: Sweep
+  case 0xFF10:
+    if ((R(0xFF10) & 0x08) && !(value & 0x08) && sweep_negate_used)
+      sq1.enabled = false;
+    regs[0x00] = value;
+    break;
+    // NR11 - FF11 Duty and length
+    /*
+      length counter starts at:
+      
+      Length = 64 - (value & 0x3F)
+
+     */
+  case 0xFF11:
+    regs[0x01] = value;
+    sq1.length = (uint16_t)(64 - (value & 0x3F));
+    break;
+    //envelope and dac
+  case 0xFF12:
+    regs[0x02] = value;
+    sq1.dac = (value & 0xF8) != 0;
+    if (!sq1.dac)
+      sq1.enabled = false;
+    break;
+    //Frequency low
+  case 0xFF13:
+    regs[0x03] = value;
+    break;
+    //frequency high and trigger
+  case 0xFF14: {
+    bool was = (R(0xFF14) & 0x40) != 0;
+    regs[0x04] = value;
+    if (nrx4_write(value, was, sq1.length, 64, sq1.enabled)) {
+      sq1.enabled = sq1.dac;
+      sq1.timer = square_period(sq1_freq());
+      sq1.volume = (uint8_t)(R(0xFF12) >> 4);
+      uint8_t env = R(0xFF12) & 7;
+      sq1.env_timer = env ? env : 8;
+      uint8_t sweep_period = (R(0xFF10) >> 4) & 7;
+      sweep_shadow = sq1_freq();
+      sweepTimer = sweep_period ? sweep_period : 8;
+      sweepEnabled = sweep_period != 0 || (R(0xFF10) & 7) != 0;
+      sweep_negate_used = false;
+      if(R(0xFF10) & 7) sweep_calc();
+    }
+    break;
+  }
+    //Pulse without sweep
+  case 0xFF16:
+    regs[0x06] = value;
+    sq2.length = (uint16_t)(64 - (value & 0x3F));
+    break;
+    //duty and length
+  case 0xFF17:
+    regs[0x07] = value;
+    sq2.dac = (value & 0xF8) != 0;
+    if (!sq2.dac)
+      sq2.enabled = false;
+    break;
+    //envelope and dac
+  case 0xFF18:
+    regs[0x08] = value;
+    break;
+    //frequency low
+  case 0xFF19: {
+    bool was = (R(0xFF19) & 0x40) != 0;
+    regs[0x09] = value;
+    if (nrx4_write(value, was, sq2.length, 64, sq2.enabled)) {
+      sq2.enabled = sq2.dac;
+      sq2.timer = square_period(sq2_freq());
+      sq2.volume = (uint8_t)(R(0xFF17) >> 4);
+      uint8_t env = R(0xFF17) & 7;
+      sq2.env_timer = env ? env : 8;
+    }
+    break;
+  }
+    //NR30 wave
+  case 0xFF1A:
+    regs[0x0A] = value;
+    wav.dac = (value & 0x80) != 0;
+    if (!wav.dac)
+      wav.enabled = false;
+    break;
+  case 0xFF1B:
+    regs[0x0B] = value;
+    wav.length = (uint16_t)(256 - value);
+    break;
+  case 0xFF1C:
+    regs[0x0C] = value;
+    break;
+  case 0xFF1D:
+    regs[0x0D] = value;
+    break;
+  case 0xFF1E: {
+    bool was = (R(0xFF1E) & 0x40) != 0;
+    regs[0x0E] = value;
+    if (nrx4_write(value, was, wav.length, 256, wav.enabled)) {
+      wav.enabled = wav.dac;
+      wav.timer = wave_period(wave_freq());
+      wav.pos = 0;
+    }
+    break;
+  }
+  case 0xFF20:
+    regs[0x10] = value;
+    noise.length = (uint16_t)(64 - (value & 0x3F));
+    break;
+  case 0xFF21:
+    regs[0x11] = value;
+    noise.dac = (value & 0xF8) != 0;
+    if (!noise.dac)
+      noise.enabled = false;
+    break;
+  case 0xFF22:
+    regs[0x12] = value;
+    break;
+  case 0xFF23: {
+    bool was = (R(0xFF23) & 0x40) != 0;
+    regs[0x13] = value;
+    if (nrx4_write(value, was, noise.length, 256, noise.enabled)) {
+      noise.enabled = noise.dac;
+      noise.timer = noise_period();
+      noise.LFSR = 0x7FFF;
+      noise.volume = (uint8_t)(R(0xFF21) >> 4);
+      uint8_t env = R(0xFF21) & 7;
+      noise.env_timer = env ? env : 8;
+    }
+    break;
+  }
+  case 0xFF24:
+    regs[0x14] = value;
+    break;
+  case 0xFF25:
+    regs[0x15] = value;
+    break;
+  default:
+    break;
+  }
+  recompute_mix();
 }

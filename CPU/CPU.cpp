@@ -15,6 +15,8 @@ static GBModel model = GBModel::AUTO;
 static bool ime = false;
 static uint8_t ime_delay = 0;
 static uint8_t cb_opcode = 0;
+static bool halted = false;
+static bool HaltBug = false;
 
 void CPU_set_model(GBModel m){
   model = m;
@@ -71,6 +73,10 @@ void CPU_reset(){
   }
   registers.SP = 0xFFFE;
   registers.PC = 0x0100;
+  ime = false;
+  ime_delay = 0;
+  halted = false;
+  HaltBug = false;
   Log_INFO(std::string("CPU reset, model: ") + name);
 }
 
@@ -83,8 +89,14 @@ void CPU_reset(){
 }
 
 
-static void CPU_fetch(){
-  current_opcode = mem_read(registers.PC++);
+static void CPU_fetch() {
+  uint16_t address = registers.PC;
+  if (HaltBug) {
+    HaltBug = false;
+  } else {
+    registers.PC++;
+  }
+  current_opcode = mem_read(address);
   current_exec = instructions[current_opcode].exe;
 }
 
@@ -100,7 +112,44 @@ static bool CPU_execute(){
   return true;
 }
 
-bool CPU_step(){
+static uint8_t pendingInterrupts() { // determines which interrupts are currently requesting CPU time
+  //0xFFFF is IE(interrupt enable) 0xFF0F is IF(interrupt flag)
+  return MemoryBus_read(0xFFFF) & MemoryBus_read(0xFF0F) & 0x1F;
+}
+
+static void ServiceInterrupts(uint8_t pending) {//services one interrupt
+  uint8_t bits = 0;
+  /*
+    Gameboy interuupt priority
+   1. V-Blank
+   2.  LCD STAT
+   3. Timer
+   4. Serial
+   5. Joypad
+   */
+  while (!(pending & (1 << bits)))//finds the highest priority set bit
+    bits++;
+  MemoryBus_write(0xFF0F, (uint8_t)(MemoryBus_read(0xFF0F) & ~(1 << bits)));
+  ime = false;
+  core_advance_cpu_clock(8);
+  push16(registers.PC);//so that CPU can remember what it was doing after the interupt
+  core_advance_cpu_clock(4);
+  registers.PC = (uint16_t)(0x40 + 8 * bits);//jump to interupt handler
+}
+
+bool CPU_step() {
+  uint8_t pending = pendingInterrupts();
+  if (halted) {//interrupt pending
+    if (!pending) {//interupt pending
+      core_advance_cpu_clock(4);
+      return true;
+    }
+    halted = false;//interupt is pending
+  }
+  if (ime && pending) {//service the interupt
+    ServiceInterrupts(pending);
+    return true;
+  } 
   [[maybe_unused]] const uint16_t PC = registers.PC;
   CPU_fetch();
   LOG_DEBUG(trace_line(PC));
@@ -274,7 +323,13 @@ void cpu_LD_HL_D() {set_r8(dest_r8(), src_r8());} //0x72
 void cpu_LD_HL_E() {set_r8(dest_r8(), src_r8());} //0x73
 void cpu_LD_HL_H() {set_r8(dest_r8(), src_r8());} //0x74
 void cpu_LD_HL_L() {set_r8(dest_r8(), src_r8());} //0x75
-void cpu_HALT() {} //0x76
+void cpu_HALT() {
+  if (!ime && pendingInterrupts()) {
+    HaltBug = true;
+  } else {
+    halted = true;
+  }
+} //0x76
 void cpu_LD_HL_A() {set_r8(dest_r8(), src_r8());} //0x77
 void cpu_LD_A_B() {set_r8(dest_r8(), src_r8());} //0x78
 void cpu_LD_A_C() {set_r8(dest_r8(), src_r8());} //0x79
@@ -361,7 +416,13 @@ void cpu_RET() {
   registers.PC = pop16();
   core_advance_cpu_clock(4);
 } //0xC9
-void cpu_JP_Z_nn() {JP(cond()); } //0xCA
+void cpu_JP_Z_nn() {
+  JP(cond());
+} // 0xCA
+void cpu_CB_Prefix() {//0xCB
+  cb_opcode = fetch8();
+  CB_Prefix[cb_opcode].exe();
+}
 void cpu_CALL_Z_nn() {CALL(cond());} //0xCC
 void cpu_CALL_nn() {CALL(true);} //0xCD
 void cpu_ADC_A_n() {ALU_ADD(fetch8(), true);} //0xCE
@@ -440,12 +501,6 @@ void cpu_CP_A_n() {
 } //0xFE
 void cpu_RST_38() {RST(0x38);} //0xFF   
 
-
-//0xCB
-void cpu_CB_Prefix(){
-  cb_opcode = fetch8();
-  CB_Prefix[cb_opcode].exe();
-}
 
 void CB_RLC(){
   uint8_t v = get_r8(cb_opcode);

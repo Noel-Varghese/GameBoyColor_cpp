@@ -1,5 +1,7 @@
 #include "../Cartridge/Cartridge.h"
 #include "../Log/logger.h"
+#include "../TIMER/timer.h"
+#include "../APU/APU.h"
 #include "MemoryBus.h"
 #include <cstring>
 #include <string>
@@ -114,10 +116,13 @@ void MemoryBusRequestInterrupt(uint8_t bit){
   IO[0x0f] |= (uint8_t)(1u << (bit & 0x07));
 }
 
-static uint8_t IO_read(uint16_t addr){
+static uint8_t IO_read(uint16_t addr) {
+  if((addr >= 0xFF10 && addr <= 0xFF3F) || addr == 0xFF76 || addr == 0xFF77)return APU_read(addr);//reads and manages the audio
   switch(addr){
   case 0xFF00: return (uint8_t)(0xC0 | (IO[0x00] & 0x30) | 0x0F);
-  case 0xFF02: return (uint8_t)(IO[0x02] | (CGB_mode ? 0x7C : 0x7E));
+  case 0xFF02:
+    return (uint8_t)(IO[0x02] | (CGB_mode ? 0x7C : 0x7E));
+  case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return Timer_read(addr);
   case 0xFF0F: return (uint8_t)(0xE0 | IO[0x0F]);
   case 0xFF41: return (uint8_t)(0x80 | IO[0x41]);
   }
@@ -184,7 +189,11 @@ static void serial_transfer(){//captures serial output
   MemoryBusRequestInterrupt(3);
 }
 
-static void IO_write(uint16_t addr, uint8_t val){
+static void IO_write(uint16_t addr, uint8_t val) {
+  if (addr >= 0xFF10 && addr <= 0xFF3F) {
+    APU_write(addr, val);
+    return;
+  }
   switch(addr){
     //FF00 is the joypad register
   case 0xFF00://special DMG registers
@@ -194,8 +203,8 @@ static void IO_write(uint16_t addr, uint8_t val){
     IO[0x02] = val;
     if((val & 0x81) == 0x81) serial_transfer();
     return;
-  case 0xFF04://divider register
-    IO[0x04] = 0;
+  case 0xFF04:case 0xFF05:case 0xFF06: case 0xFF07://divider register
+    Timer_write(addr, val);
     return;
   case 0xFF0F://interrupt flag register
     IO[0x0F] = (uint8_t)(val & 0x1F);

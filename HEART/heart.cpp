@@ -4,7 +4,10 @@
 #include "../Log/logger.h"
 #include "../CMDLineParser/CmdLineParser.h"
 #include "../Memory/MemoryBus.h"
+#include "../TIMER/timer.h"
+#include "../APU/APU.h"
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_init.h>
 #include <chrono>//provides tools for handling time, including durations (time intervals), time points (specific moments), and clocks (sources of time), which are used for measuring execution time, creating delays, and scheduling events
 #include <thread>//provide multithreading
 #include <string>
@@ -50,7 +53,7 @@ int coreInit(int argc, char** argv){
   cart.print_info();
 
   //SDL window
-  if(!SDL_Init(SDL_INIT_VIDEO)){
+  if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)){
     Log_ERROR(std::string("SDL_Init failed!! : ")+SDL_GetError());
     return CORE_FAIL;
   }
@@ -70,6 +73,8 @@ int coreInit(int argc, char** argv){
   //Memory Bus
   bool cgb = cart.is_cgb();
   MemoryBus_init(&cart, cgb);
+  Timer_init();
+  APU_init(cgb);
   CPU_set_model(cgb ? GBModel::CGB : GBModel::DMG);
   // CPU
   CPU_init(&cart);
@@ -94,6 +99,7 @@ void coreShutdown(){
   if(window) SDL_DestroyWindow(window);
   renderer = nullptr;
   window = nullptr;
+  APU_ShutDown();
   SDL_Quit();
 }
 
@@ -115,6 +121,8 @@ void coreOnFrame(){
 
 void core_advance_cpu_clock(uint8_t clocks){
   frame_cycle += clocks;
+  TimerTick(clocks);
+  APU_TICK(clocks);
 }
 
 static void coreSleepUntil(std::chrono::steady_clock::time_point target){
