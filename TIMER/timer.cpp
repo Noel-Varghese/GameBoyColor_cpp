@@ -1,0 +1,106 @@
+#include "timer.h"
+#include "../Memory/MemoryBus.h"
+#include "../APU/APU.h"
+#include <cstdint>
+
+static uint16_t div_counter = 0;
+static uint8_t TIMA = 0; // FF05: timer counter
+static uint8_t TMA = 0;  // FF06: timer modulo
+static uint8_t TAC = 0;  // FF07: timer control
+/*
+  Clock select	Increment every	Frequency (Hz)
+DMG,        SGB2,        CGB in
+                       normal-speed
+                        mode	 SGB1	 CGB in
+                                        double-speed
+					 mode
+00	256 M-cycles	4096	~4194	8192
+01	4 M-cycles	262144	~268400	524288
+10	16 M-cycles	65536	~67110	131072
+11	64 M-cycles	16384	~16780	32768
+ */
+static uint8_t reload_CountDown = 0;
+static bool reloadedThisTick = false;
+
+static const uint16_t kWatchedBit[4] = {0x2000, 0x0008, 0x0020, 0x0080};
+static bool TimerSignal(uint16_t counter, uint8_t control) {
+  return (control & 0x04) && (counter & kWatchedBit[control & 0x03]);
+}
+
+static void incrementTIMA() {
+  TIMA++;
+  if (TIMA == 0)
+    reload_CountDown = 4;
+}
+
+void Timer_init() {
+  div_counter = 0xABCC;
+  TIMA = 0;
+  TMA = 0;
+  TAC = 0;
+  reload_CountDown = 0;
+  reloadedThisTick = false;
+}
+
+void TimerTick(uint8_t cycles) {
+  reloadedThisTick = false;
+  for (uint8_t i = 0; i < cycles; i++) {
+    if (reload_CountDown && --reload_CountDown == 0) {
+      TIMA = TMA;
+      MemoryBusRequestInterrupt(2);
+      reloadedThisTick = true;
+    }
+    uint16_t oldCounter = div_counter;
+    bool before = TimerSignal(div_counter, TAC);
+    div_counter++;
+    bool after = TimerSignal(div_counter, TAC);
+    if (before && !after)
+      incrementTIMA();
+    if((oldCounter & 0x1000) && !(div_counter & 0x1000)) APU_div_event();
+  }
+}
+
+uint8_t Timer_read(uint16_t add) {
+  switch (add) {
+  case 0xFF04:
+    return (uint8_t)(div_counter >> 8);
+  case 0xFF05:
+    return TIMA;
+  case 0xFF06:
+    return TMA;
+  default:
+    return (uint8_t)(0xF8 | (TAC & 0x07));
+  }
+}
+
+void Timer_write(uint16_t add, uint8_t val) {
+  switch (add) {
+  case 0xFF04:
+    if (TimerSignal(div_counter, TAC))
+      incrementTIMA();
+    if (div_counter & 0x1000)
+      APU_div_event();
+    div_counter = 0;
+    break;
+  case 0xFF05:
+    if (reloadedThisTick)
+      break;
+    reload_CountDown = 0;
+    TIMA = val;
+    break;
+  case 0xFF06:
+    TMA = val;
+    if (reloadedThisTick)
+      TIMA = val;
+    break;
+  default:{
+    uint8_t newTAC = val & 0x07;
+    bool b4 = TimerSignal(div_counter, TAC);
+    bool After = TimerSignal(div_counter, newTAC);
+    TAC = newTAC;
+    if (b4 && !After)
+      incrementTIMA();
+    break;
+  }
+  }
+}
