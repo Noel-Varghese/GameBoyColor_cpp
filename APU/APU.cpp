@@ -3,9 +3,14 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_audio.h>
 #include <cmath>
-#include <codecvt>
+//#include <codecvt>
 #include <cstdint>
-#include <cstring>
+#include <cstdio>
+#include <cstring>//for C-string functions(strcpy, strlen) etc
+#include <string>//for std::string
+
+#define APU_DEBUG 1
+#define APU_FORCE_TONE 0
 
 static const uint32_t kCPUClock = 4194304;//the master clock;everything derives the timing from this
 static const uint32_t kSampleRate = 48000;//output buffer rate
@@ -104,6 +109,11 @@ static SDL_AudioStream* stream = nullptr;//audio output stream
 static float out_buffer[kChunkFrames * 2];//temporary storage for audio output
 static int out_count = 0;//keeps track of output samples
 
+#if APU_DEBUG
+static uint32_t dbg_samples = 0;
+static uint32_t dbg_writes = 0;
+#endif
+
 static inline uint8_t R(uint16_t add){//reads the APU register
   return regs[add - 0xFF10];
 }
@@ -137,7 +147,7 @@ static void update_digital(){//generate channel outputs
   if(wav.enabled && wav.dac){
     uint8_t byte =  wave_RAM[wav.pos >> 1];
     uint8_t sample = (wav.pos & 1) ? (uint8_t)(byte & 0x0F) : (uint8_t)(byte >> 4);
-    digital[2] = (uint8_t)(sample >> kWaveShift[(R(0xFF1C) >> 5)] & 3);
+    digital[2] = (uint8_t)(sample >> kWaveShift[(R(0xFF1C) >> 5) & 3]);
   }else{
     digital[2] = 0; 
   }
@@ -171,7 +181,12 @@ static void recompute_mix(){
 static void flush_audio(){
   if(stream){
     int queue = SDL_GetAudioStreamQueued(stream);
-    if(queue < kMaxQueuedBytes) SDL_PutAudioStreamData(stream, out_buffer, out_count * 2 * (int)sizeof(float));
+    if (queue < kMaxQueuedBytes){
+      if (!SDL_PutAudioStreamData(stream, out_buffer,
+				  out_count * 2 * (int)sizeof(float))) {
+	Log_ERROR(std::string("Audio submission failed: ") + SDL_GetError());
+      }
+    }
   }
   out_count = 0;
 }
@@ -192,6 +207,11 @@ static void emit_sample(){
   sum_lft = 0.f;
   sum_rght = 0.f;
   sample_cycles = 0;
+#if APU_DEBUG
+  if (++dbg_samples % kSampleRate == 0) {
+    fprintf(stderr, "[APU] %u samples, %u reg_writes, queued=%d bytes, mix=%.3f/%.3f\n", (unsigned)dbg_samples, (unsigned)dbg_writes, stream ? SDL_GetAudioStreamQueued(stream) : -1, mix_lft, mix_rght);
+  }
+#endif
   //flush the buffer when full
   if(out_count == kChunkFrames) flush_audio();
 }
@@ -210,7 +230,7 @@ static void run_cycles(uint32_t n){
     sum_lft += mix_lft * (float)step;
     sum_rght += mix_rght * (float)step;
     sample_cycles += step;
-    sample_acc += step;
+    sample_acc += step * kSampleRate;
     //timers count down according to the cycles advanced
     sq1.timer -= (uint32_t)step;
     sq2.timer -= (uint32_t)step;
@@ -285,16 +305,33 @@ void APU_init(bool cgb) {
   cap_lft = mix_lft;
   cap_rght = mix_rght;
 
-  SDL_AudioSpec spec;//configure SDL audio
+  SDL_AudioSpec spec{};//configure SDL audio
   spec.format = SDL_AUDIO_F32;//sample
   spec.channels = 2;
   spec.freq = (int)kSampleRate;//setting the sample rate
   stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
                                      nullptr, nullptr);
   if (!stream) {
-    Log_WARN(std::string("could not open audio, running without sound") + SDL_GetError());
+    Log_WARN(std::string("could not open audio, running without sound") +
+             SDL_GetError());
+    return;
+  } else { // start audio playback
+    SDL_ResumeAudioStreamDevice(stream);
+    Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
+    return;
   }
-  SDL_ResumeAudioStreamDevice(stream);//start audio playback
+#if APU_DEBUG
+  fprintf(stderr, "[APU] init: cgb=%d stream=%s\n", (int)cgb, stream ? "OK" : "NULL");
+#endif
+#if APU_FORCE_TONE
+  APU_write(0xFF26, 0x80);//power on
+  APU_write(0xFF24, 0x77);//max vol on both sides
+  APU_write(0xFF25, 0xFF);//all channels to both sides
+  APU_write(0xFF11, 0x80);//50% duty
+  APU_write(0xFF12, 0xF0);//volume 15, DAC on
+  APU_write(0xFF13, 0x00);//frequency low
+  APU_write(0xFF14, 0x87);//trigger, freq high
+#endif
   Log_INFO("audio stream opened: 48000 Hz stereo float");
 }
 
@@ -457,6 +494,12 @@ static void powerON() {
 }
 
 void APU_write(uint16_t add, uint8_t value) {
+#if APU_DEBUG
+  dbg_writes++;
+  if (dbg_writes <= 20) {
+    fprintf(stderr, "[APU] write %04X = %02X\n", (unsigned)add, (unsigned)value);
+  }
+#endif
   //wave RAM writes to FF30 to FF3F
   if (add >= 0xFF30 && add <= 0xFF3F) {
     uint8_t idx = (uint8_t)(add - 0xFF30);
@@ -599,7 +642,7 @@ void APU_write(uint16_t add, uint8_t value) {
   case 0xFF23: {
     bool was = (R(0xFF23) & 0x40) != 0;
     regs[0x13] = value;
-    if (nrx4_write(value, was, noise.length, 256, noise.enabled)) {
+    if (nrx4_write(value, was, noise.length, 64, noise.enabled)) {
       noise.enabled = noise.dac;
       noise.timer = noise_period();
       noise.LFSR = 0x7FFF;
