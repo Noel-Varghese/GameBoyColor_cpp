@@ -1,7 +1,7 @@
 #include "../Cartridge/Cartridge.h"
 #include "../Log/logger.h"
-#include "../TIMER/timer.h"
 #include "../APU/APU.h"
+#include "../TIMER/timer.h"
 #include "MemoryBus.h"
 #include <cstring>
 #include <string>
@@ -116,8 +116,13 @@ void MemoryBusRequestInterrupt(uint8_t bit){
   IO[0x0f] |= (uint8_t)(1u << (bit & 0x07));
 }
 
+void MemoryBus_set_ly(uint8_t ly) {
+  IO[0x44] = ly;
+}
+
 static uint8_t IO_read(uint16_t addr) {
-  if((addr >= 0xFF10 && addr <= 0xFF3F) || addr == 0xFF76 || addr == 0xFF77)return APU_read(addr);//reads and manages the audio
+  if(addr >= 0xFF04 && addr <= 0xFF07) return Timer_read(addr);//TIMA/TMA/DIV/TAC live in timer
+  if((addr >= 0xFF10 && addr <= 0xFF3F) || (CGB_mode && (addr == 0xFF76 || addr == 0xFF77)))return APU_read(addr);//reads and manages the audio
   switch(addr){
   case 0xFF00: return (uint8_t)(0xC0 | (IO[0x00] & 0x30) | 0x0F);
   case 0xFF02:
@@ -190,6 +195,9 @@ static void serial_transfer(){//captures serial output
 }
 
 static void IO_write(uint16_t addr, uint8_t val) {
+  if (addr >= 0xFF04 && addr <= 0xFF07) {
+    Timer_write(addr, val);//DIV reset, TIMA, TMA, TAC go to the timer
+  }
   if (addr >= 0xFF10 && addr <= 0xFF3F) {
     APU_write(addr, val);
     return;
