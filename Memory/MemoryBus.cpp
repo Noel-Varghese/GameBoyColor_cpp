@@ -1,5 +1,6 @@
 #include "../Cartridge/Cartridge.h"
 #include "../Log/logger.h"
+#include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include "../TIMER/timer.h"
 #include "MemoryBus.h"
@@ -121,13 +122,15 @@ void MemoryBus_set_ly(uint8_t ly) {
 }
 
 static uint8_t IO_read(uint16_t addr) {
-  if(addr >= 0xFF04 && addr <= 0xFF07) return Timer_read(addr);//TIMA/TMA/DIV/TAC live in timer
-  if((addr >= 0xFF10 && addr <= 0xFF3F) || (CGB_mode && (addr == 0xFF76 || addr == 0xFF77)))return APU_read(addr);//reads and manages the audio
+  if ((addr >= 0xFF10 && addr <= 0xFF3F) ||
+      (CGB_mode && (addr == 0xFF76 || addr == 0xFF77)))
+    return APU_read(addr); // reads and manages the audio
+  if(addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46)return PPU_read(addr);
   switch(addr){
   case 0xFF00: return (uint8_t)(0xC0 | (IO[0x00] & 0x30) | 0x0F);
   case 0xFF02:
     return (uint8_t)(IO[0x02] | (CGB_mode ? 0x7C : 0x7E));
-  case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return Timer_read(addr);
+  case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return Timer_read(addr);//TIMA/TMA/DIV/TAC live in timer
   case 0xFF0F: return (uint8_t)(0xE0 | IO[0x0F]);
   case 0xFF41: return (uint8_t)(0x80 | IO[0x41]);
   }
@@ -202,6 +205,10 @@ static void IO_write(uint16_t addr, uint8_t val) {
     APU_write(addr, val);
     return;
   }
+  if (addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46) {
+    PPU_write(addr, val);
+    return;
+  }
   switch(addr){
     //FF00 is the joypad register
   case 0xFF00://special DMG registers
@@ -251,7 +258,7 @@ static void IO_write(uint16_t addr, uint8_t val) {
     hdma_destination = (uint16_t)((hdma_destination & 0x00FF) | ((val & 0x1F) << 8));
     return;
   case 0xFF54:
-    hdma_destination = (uint16_t)((hdma_destination & 0xFF00) | (val & 0xF));
+    hdma_destination = (uint16_t)((hdma_destination & 0xFF00) | (val & 0xF0));
     return;
   case 0xFF55:
     if(hdma_IsActive && !(val & 0x80)){
@@ -297,14 +304,14 @@ static void IO_write(uint16_t addr, uint8_t val) {
 uint8_t MemoryBus_read(uint16_t address){
   if(address < 0x8000) return cart ? cart->read(address) : 0xFF;
   switch(address >> 12){
-  case 0x8: case 0x9: return VRAM[VRAM_BANK][address & 0x1FFF];
+  case 0x8: case 0x9: return PPU_VRAM_accessible() ? VRAM[VRAM_BANK][address & 0x1FFF] : 0xFF;
   case 0xA: case 0xB: return cart? cart->read_ram(address) : 0xFF;
   case 0xC: return WRAM[0][address & 0x0FFF];
   case 0xD: return WRAM[WRAM_BANK][address & 0x0FFF];
   case 0xE: return WRAM[0][address & 0x0FFF];
   }
   if(address < 0xFE00) return WRAM[WRAM_BANK][address & 0x0FFF];
-  if(address < 0xFEA0) return OAM[address - 0xFE00];
+  if(address < 0xFEA0) return PPU_OAM_accessible() ? OAM[address - 0xFE00] : 0xFF;
   if(address < 0xFF00) return 0xFF;
   if(address < 0xFF80) return IO_read(address);
   if(address < 0xFFFF) return HRAM[address - 0xFF80];
@@ -323,7 +330,7 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
     return;
   }
   switch(addr >> 12){
-  case 0x8: case 0x9: VRAM[VRAM_BANK][addr & 0x1FFF] = val; return;
+  case 0x8: case 0x9: if(PPU_VRAM_accessible())VRAM[VRAM_BANK][addr & 0x1FFF] = val; return;
   case 0xA: case 0xB: if(cart) cart->write_ram(addr, val); return;
   case 0xC: WRAM[0][addr & 0x0FFF] = val; return;
   case 0xD: WRAM[WRAM_BANK][addr & 0x0FFF] = val; return;
@@ -334,7 +341,7 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
     return;
   }
   if(addr < 0xFEA0){
-    OAM[addr - 0xFE00] = val;
+    if(PPU_OAM_accessible())OAM[addr - 0xFE00] = val;
     return;
   }
   if(addr < 0xFF00) return;
@@ -347,4 +354,13 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
     return;
   }
   IE_REGISTER = val;
+}
+
+bool MemoryBus_DoubleSpeed() { return CGB_mode && (IO[0x4D] & 0x80) != 0; }
+
+bool MemoryBus_SpeedSwitch() {
+  if (!CGB_mode || !(IO[0x4D] & 0x01))
+    return false;
+  IO[0x4D] = (uint8_t)((IO[0x4D] ^ 0x80) & 0x80);
+  return true;
 }
