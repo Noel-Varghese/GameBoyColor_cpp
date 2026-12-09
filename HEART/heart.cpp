@@ -5,9 +5,13 @@
 #include "../CMDLineParser/CmdLineParser.h"
 #include "../Memory/MemoryBus.h"
 #include "../TIMER/timer.h"
+#include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_pixels.h>
+#include <SDL3/SDL_render.h>
+#include <SDL3/SDL_surface.h>
 #include <chrono>//provides tools for handling time, including durations (time intervals), time points (specific moments), and clocks (sources of time), which are used for measuring execution time, creating delays, and scheduling events
 #include <thread>//provide multithreading
 #include <string>
@@ -30,7 +34,8 @@ hece giving us 16742706
 
 static Cartridge cart;
 static SDL_Window* window = nullptr;
-static SDL_Renderer* renderer = nullptr;
+static SDL_Renderer *renderer = nullptr;
+static SDL_Texture* texture = nullptr;
 static bool quit_req = false;
 static uint32_t frame_cycle = 0;
 static std::chrono::steady_clock::time_point frame_begin;
@@ -70,10 +75,23 @@ int coreInit(int argc, char** argv){
     coreShutdown();
     return CORE_FAIL;
   }
+  
+  //texture
+  texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                              SDL_TEXTUREACCESS_STREAMING, SCREEN_WIDTH,
+                              SCREEN_HEIGHT);
+  if (!texture) {
+    Log_ERROR(std::string("SDL_CreateTexture failed: ") + SDL_GetError());
+    coreShutdown();
+    return CORE_FAIL;
+  }
+  SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
+  
   //Memory Bus
   bool cgb = cart.is_cgb();
   MemoryBus_init(&cart, cgb);
   Timer_init();
+  PPU_init(cgb);
   APU_init(cgb);
   CPU_set_model(cgb ? GBModel::CGB : GBModel::DMG);
   // CPU
@@ -86,15 +104,20 @@ void coreRun(){
   frame_cycle = 0;
   frame_begin = std::chrono::steady_clock::now();
   while(!quit_req){
-    if(!CPU_step()) break;//unknown_opcode == stop
-    if(frame_cycle >= CYCLES_PER_FRAME){
-      frame_cycle -= CYCLES_PER_FRAME;//keep the leftover cycles
+    if (!CPU_step())
+      break; // unknown_opcode == stop
+    bool vblank = PPU_frame_ready();
+    if(vblank || frame_cycle >= CYCLES_PER_FRAME){
+      frame_cycle = 0;//keep the leftover cycles
       coreOnFrame();
     }
   }
 }
 
-void coreShutdown(){
+void coreShutdown() {
+  if (texture)
+    SDL_DestroyTexture(texture);
+  texture = nullptr;
   if(renderer) SDL_DestroyRenderer(renderer);
   if(window) SDL_DestroyWindow(window);
   renderer = nullptr;
@@ -106,11 +129,14 @@ void coreShutdown(){
 void coreOnFrame(){
   SDL_Event e;
   while(SDL_PollEvent(&e)){
-    if(e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) quit_req = true;
+    if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+      quit_req = true;
   }
 
-  SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);//for the PPU
+  
+  SDL_UpdateTexture(texture, nullptr, PPU_FrameBuffer(), SCREEN_WIDTH * (int)sizeof(uint32_t));//for the PPU
   SDL_RenderClear(renderer);
+  SDL_RenderTexture(renderer, texture, nullptr, nullptr);
   SDL_RenderPresent(renderer);
 
   auto target = frame_begin + std::chrono::nanoseconds(FRAME_TIME_NS);
@@ -120,9 +146,11 @@ void coreOnFrame(){
 }
 
 void core_advance_cpu_clock(uint8_t clocks){
-  frame_cycle += clocks;
   TimerTick(clocks);
-  APU_TICK(clocks);
+  uint8_t dots = MemoryBus_DoubleSpeed() ? (uint8_t)(clocks >> 1) : clocks;
+  frame_cycle += dots;
+  PPU_tick(dots);
+  APU_TICK(dots);
 }
 
 static void coreSleepUntil(std::chrono::steady_clock::time_point target){
