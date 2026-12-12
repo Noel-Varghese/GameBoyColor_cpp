@@ -315,11 +315,9 @@ void APU_init(bool cgb) {
     Log_WARN(std::string("could not open audio, running without sound") +
              SDL_GetError());
     return;
-  } else { // start audio playback
+  } // start audio playback
     SDL_ResumeAudioStreamDevice(stream);
     Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
-    return;
-  }
 #if APU_DEBUG
   fprintf(stderr, "[APU] init: cgb=%d stream=%s\n", (int)cgb, stream ? "OK" : "NULL");
 #endif
