@@ -22,7 +22,7 @@ DMG,        SGB2,        CGB in
 static uint8_t reload_CountDown = 0;
 static bool reloadedThisTick = false;
 
-static const uint16_t kWatchedBit[4] = {0x2000, 0x0008, 0x0020, 0x0080};
+static const uint16_t kWatchedBit[4] = {0x0200, 0x0008, 0x0020, 0x0080};
 static bool TimerSignal(uint16_t counter, uint8_t control) {
   return (control & 0x04) && (counter & kWatchedBit[control & 0x03]);
 }

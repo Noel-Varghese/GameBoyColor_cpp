@@ -17,6 +17,7 @@ static uint8_t ime_delay = 0;
 static uint8_t cb_opcode = 0;
 static bool halted = false;
 static bool HaltBug = false;
+static bool stopped = false;
 
 void CPU_set_model(GBModel m){
   model = m;
@@ -77,6 +78,7 @@ void CPU_reset(){
   ime_delay = 0;
   halted = false;
   HaltBug = false;
+  stopped = false;
   Log_INFO(std::string("CPU reset, model: ") + name);
 }
 
@@ -189,8 +191,22 @@ void cpu_DEC_C() {DEC8(dest_r8());} //0x0D
 void cpu_LD_C_n() {set_r8(dest_r8(), fetch8());} //0x0E
 void cpu_RRCA() {ROTATE_RRCA();} //0x0F
 void cpu_STOP_n() {
+  /*
+    The Game Boy Color supports two CPU speeds:
+    Mode        	CPU frequency
+    Normal speed	4.194304 MHz
+    Double speed	8.388608 MHz
+
+    When software requests a speed switch using the KEY1 register (FF4D), the hardware doesn't switch instantaneously. There is a transition period.
+  */
   fetch8();
-  //To Be Continued
+  if (MemoryBus_SpeedSwitch()) {
+    MemoryBus_write(0xFF04, 0);
+    for (int i = 0; i < 2050; i++)//speed switch delay
+      core_advance_cpu_clock(4);
+    return;
+  }
+  stopped = true;
 } //0x10
 void cpu_LD_DE_nn() {registers.DE = fetch16();} //0x11
 void cpu_LD_DE_A() {mem_write(registers.DE, registers.A);} //0x12

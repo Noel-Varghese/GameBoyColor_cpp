@@ -326,7 +326,7 @@ void PPU::renderSprites() {
   }
 }
 
-uint8_t PPU::read(uint16_t addr) const {
+uint8_t PPU::read(uint16_t addr) const {//control and read
   switch (addr) {
   case 0xFF40: return regs_.lcdc;
   case 0xFF41:
@@ -346,7 +346,7 @@ uint8_t PPU::read(uint16_t addr) const {
   }
 }
 
-void PPU::write(uint16_t addr, uint8_t val) {
+void PPU::write(uint16_t addr, uint8_t val) {//controls and writes 
   switch (addr) {
   case 0xFF40: {
     const bool wasON = LCD_ON();
@@ -382,6 +382,7 @@ void PPU::write(uint16_t addr, uint8_t val) {
 }
 
 // free function wrappers
+//provides global interface functions for accessing the PPU instances.
 static PPU g_ppu;
 
 void PPU_init(bool CGB) { g_ppu.init(CGB); }
