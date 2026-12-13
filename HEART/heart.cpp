@@ -4,11 +4,13 @@
 #include "../Log/logger.h"
 #include "../CMDLineParser/CmdLineParser.h"
 #include "../Memory/MemoryBus.h"
+#include "../JOYPAD/JOYPAD.h"
 #include "../TIMER/timer.h"
 #include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_pixels.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_surface.h>
@@ -93,6 +95,7 @@ int coreInit(int argc, char** argv){
   Timer_init();
   PPU_init(cgb);
   APU_init(cgb);
+  Joypad_init();
   CPU_set_model(cgb ? GBModel::CGB : GBModel::DMG);
   // CPU
   CPU_init(&cart);
@@ -133,7 +136,17 @@ void coreOnFrame(){
       quit_req = true;
   }
 
-  
+  const bool *keys = SDL_GetKeyboardState(nullptr);
+  uint8_t pressed = 0;
+  if (keys[SDL_SCANCODE_RIGHT]) pressed |= JOY_RIGHT; 
+  if (keys[SDL_SCANCODE_LEFT]) pressed |= JOY_LEFT; 
+  if (keys[SDL_SCANCODE_UP]) pressed |= JOY_UP; 
+  if (keys[SDL_SCANCODE_DOWN]) pressed |= JOY_DOWN;
+  if (keys[SDL_SCANCODE_Z]) pressed |= JOY_A; 
+  if (keys[SDL_SCANCODE_X]) pressed |= JOY_B; 
+  if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; 
+  if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; 
+  Joypad_set(pressed); 
   SDL_UpdateTexture(texture, nullptr, PPU_FrameBuffer(), SCREEN_WIDTH * (int)sizeof(uint32_t));//for the PPU
   SDL_RenderClear(renderer);
   SDL_RenderTexture(renderer, texture, nullptr, nullptr);
@@ -142,7 +155,6 @@ void coreOnFrame(){
   auto target = frame_begin + std::chrono::nanoseconds(FRAME_TIME_NS);
   if(std::chrono::steady_clock::now() < target) coreSleepUntil(target);
   frame_begin = std::chrono::steady_clock::now();
-  
 }
 
 void core_advance_cpu_clock(uint8_t clocks){
