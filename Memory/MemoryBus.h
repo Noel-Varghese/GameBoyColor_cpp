@@ -22,4 +22,7 @@ const uint8_t* MemoryBus_OAM();
 const uint8_t* MemoryBus_BG_pallete();
 const uint8_t* MemoryBus_OBJECT_pallete();
 
-const std::string& MemoryBus_SerialLog();
+const std::string &MemoryBus_SerialLog();
+
+bool MemoryBus_DoubleSpeed();
+bool MemoryBus_SpeedSwitch();

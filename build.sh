@@ -3,11 +3,11 @@ set -e
 
 OUT="gbc"
 FLAGS="-std=c++17 -Wall -Wextra"
-MODE="${1:-debug}"
+MODE="${1:-release}"
 
 case "$MODE" in
   debug)
-    FLAGS="$FLAGS -g -O0 -fsanitize=address,undefined"
+    FLAGS="$FLAGS -g -O1 -fsanitize=address,undefined"
     ;;
   release)
     FLAGS="$FLAGS -O2 -DLOG_DISABLE_DEBUG"

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 
 //flag readers
 static inline bool flag_z(){ return (registers.F & FLAG_Z) != 0; }
@@ -168,8 +169,8 @@ static void ALU_ADD_HL(uint16_t v){
 static uint16_t SP_plus_e8(){
   uint8_t raw = fetch8();
   uint16_t sp = registers.SP;//just stores the current SP locally
-  setFlagz(false, false, ((sp & 0x0F) + (raw & 0x0F)) > 0x0F, ((sp & 0x0F) + raw) > 0x0F);
-  return (uint16_t)(sp + (uint8_t)raw);
+  setFlagz(false, false, ((sp & 0x0F) + (raw & 0x0F)) > 0x0F, ((sp & 0xFF) + raw) > 0xFF);
+  return (uint16_t)(sp + (int8_t)raw);
 }
 
 //Rotates of A (RLCA, RRCA, RLA, RRA)

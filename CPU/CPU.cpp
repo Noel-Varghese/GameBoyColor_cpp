@@ -1,6 +1,7 @@
 #include "CPU.h"
 #include "CPU_REG.h"
 #include "../HEART/heart.h"
+#include "../JOYPAD/JOYPAD.h"
 #include "../Cartridge/Cartridge.h"
 #include "../Memory/MemoryBus.h"
 #include "../Log/logger.h"
@@ -15,6 +16,9 @@ static GBModel model = GBModel::AUTO;
 static bool ime = false;
 static uint8_t ime_delay = 0;
 static uint8_t cb_opcode = 0;
+static bool halted = false;
+static bool HaltBug = false;
+static bool stopped = false;
 
 void CPU_set_model(GBModel m){
   model = m;
@@ -71,6 +75,11 @@ void CPU_reset(){
   }
   registers.SP = 0xFFFE;
   registers.PC = 0x0100;
+  ime = false;
+  ime_delay = 0;
+  halted = false;
+  HaltBug = false;
+  stopped = false;
   Log_INFO(std::string("CPU reset, model: ") + name);
 }
 
@@ -83,8 +92,14 @@ void CPU_reset(){
 }
 
 
-static void CPU_fetch(){
-  current_opcode = mem_read(registers.PC++);
+static void CPU_fetch() {
+  uint16_t address = registers.PC;
+  if (HaltBug) {
+    HaltBug = false;
+  } else {
+    registers.PC++;
+  }
+  current_opcode = mem_read(address);
   current_exec = instructions[current_opcode].exe;
 }
 
@@ -100,10 +115,57 @@ static bool CPU_execute(){
   return true;
 }
 
-bool CPU_step(){
+static uint8_t pendingInterrupts() { // determines which interrupts are currently requesting CPU time
+  //0xFFFF is IE(interrupt enable) 0xFF0F is IF(interrupt flag)
+  return MemoryBus_read(0xFFFF) & MemoryBus_read(0xFF0F) & 0x1F;
+}
+
+static void ServiceInterrupts(uint8_t pending) {//services one interrupt
+  uint8_t bits = 0;
+  /*
+    Gameboy interuupt priority
+   1. V-Blank
+   2.  LCD STAT
+   3. Timer
+   4. Serial
+   5. Joypad
+   */
+  while (!(pending & (1 << bits)))//finds the highest priority set bit
+    bits++;
+  MemoryBus_write(0xFF0F, (uint8_t)(MemoryBus_read(0xFF0F) & ~(1 << bits)));
+  ime = false;
+  core_advance_cpu_clock(8);
+  push16(registers.PC);//so that CPU can remember what it was doing after the interupt
+  core_advance_cpu_clock(4);
+  registers.PC = (uint16_t)(0x40 + 8 * bits);//jump to interupt handler
+}
+
+bool CPU_step() {
+  if (stopped) {
+    if (JoypadConsumeWake())
+      stopped = false;
+    else {
+      core_advance_cpu_clock(4);
+      return true;
+    }
+  }
+  uint8_t pending = pendingInterrupts();
+  if (halted) {//interrupt pending
+    if (!pending) {//interupt pending
+      core_advance_cpu_clock(4);
+      return true;
+    }
+    halted = false;//interupt is pending
+  }
+  if (ime && pending) {//service the interupt
+    ServiceInterrupts(pending);
+    return true;
+  } 
   [[maybe_unused]] const uint16_t PC = registers.PC;
   CPU_fetch();
+#ifdef CPU_TRACE//the per-instruction trace is OFF by default now. In debug builds it printed ~100,000 lines/second, which made the whole emulator (frames AND sound) lag. Build with -DCPU_TRACE to get it back.
   LOG_DEBUG(trace_line(PC));
+  #endif
   bool ok = CPU_execute();
   if(ime_delay && --ime_delay == 0) ime = true;
   return ok;
@@ -140,8 +202,22 @@ void cpu_DEC_C() {DEC8(dest_r8());} //0x0D
 void cpu_LD_C_n() {set_r8(dest_r8(), fetch8());} //0x0E
 void cpu_RRCA() {ROTATE_RRCA();} //0x0F
 void cpu_STOP_n() {
+  /*
+    The Game Boy Color supports two CPU speeds:
+    Mode        	CPU frequency
+    Normal speed	4.194304 MHz
+    Double speed	8.388608 MHz
+
+    When software requests a speed switch using the KEY1 register (FF4D), the hardware doesn't switch instantaneously. There is a transition period.
+  */
   fetch8();
-  //To Be Continued
+  if (MemoryBus_SpeedSwitch()) {
+    MemoryBus_write(0xFF04, 0);
+    for (int i = 0; i < 2050; i++)//speed switch delay
+      core_advance_cpu_clock(4);
+    return;
+  }
+  stopped = true;
 } //0x10
 void cpu_LD_DE_nn() {registers.DE = fetch16();} //0x11
 void cpu_LD_DE_A() {mem_write(registers.DE, registers.A);} //0x12
@@ -274,7 +350,13 @@ void cpu_LD_HL_D() {set_r8(dest_r8(), src_r8());} //0x72
 void cpu_LD_HL_E() {set_r8(dest_r8(), src_r8());} //0x73
 void cpu_LD_HL_H() {set_r8(dest_r8(), src_r8());} //0x74
 void cpu_LD_HL_L() {set_r8(dest_r8(), src_r8());} //0x75
-void cpu_HALT() {} //0x76
+void cpu_HALT() {
+  if (!ime && pendingInterrupts()) {
+    HaltBug = true;
+  } else {
+    halted = true;
+  }
+} //0x76
 void cpu_LD_HL_A() {set_r8(dest_r8(), src_r8());} //0x77
 void cpu_LD_A_B() {set_r8(dest_r8(), src_r8());} //0x78
 void cpu_LD_A_C() {set_r8(dest_r8(), src_r8());} //0x79
@@ -361,7 +443,13 @@ void cpu_RET() {
   registers.PC = pop16();
   core_advance_cpu_clock(4);
 } //0xC9
-void cpu_JP_Z_nn() {JP(cond()); } //0xCA
+void cpu_JP_Z_nn() {
+  JP(cond());
+} // 0xCA
+void cpu_CB_Prefix() {//0xCB
+  cb_opcode = fetch8();
+  CB_Prefix[cb_opcode].exe();
+}
 void cpu_CALL_Z_nn() {CALL(cond());} //0xCC
 void cpu_CALL_nn() {CALL(true);} //0xCD
 void cpu_ADC_A_n() {ALU_ADD(fetch8(), true);} //0xCE
@@ -441,12 +529,6 @@ void cpu_CP_A_n() {
 void cpu_RST_38() {RST(0x38);} //0xFF   
 
 
-//0xCB
-void cpu_CB_Prefix(){
-  cb_opcode = fetch8();
-  CB_Prefix[cb_opcode].exe();
-}
-
 void CB_RLC(){
   uint8_t v = get_r8(cb_opcode);
   RLC(v);
@@ -496,18 +578,18 @@ void CB_SRL(){
 }
 
 void CB_BIT(){
-  BIT((cb_opcode >> 3) & 0x70, get_r8(cb_opcode));
+  BIT((cb_opcode >> 3) & 0x07, get_r8(cb_opcode));
 }
 
 void CB_SET(){
   uint8_t v = get_r8(cb_opcode);
-  SET((cb_opcode >> 3) & 0x70, v);
+  SET((cb_opcode >> 3) & 0x07, v);
   set_r8(cb_opcode, v);
 }
 
 void CB_RES(){
   uint8_t v = get_r8(cb_opcode);
-  RES((cb_opcode >> 3) & 0x70, v);
+  RES((cb_opcode >> 3) & 0x07, v);
   set_r8(cb_opcode, v);
 }
 

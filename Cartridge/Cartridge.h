@@ -3,6 +3,8 @@
 
 #include <vector>
 #include <cstdint>
+#include <string>
+#include <ctime>
 
 const int MAX_CART_SIZE = 8*1024*1024; //defining the max cartridge size can be either 1MB or 8MB
 //defining the Cartridge header
@@ -35,10 +37,45 @@ struct cartridge_type_info{
 
 class Cartridge{
  private:
-  std::vector<uint8_t> rom;//we use vector because we access the rom during run time
+   std::vector<uint8_t>rom; // we use vector because we access the rom during run time
+  std::vector<uint8_t>ram;
   cartridge_type_info info;
   bool loaded = false;
- public:
+
+  uint32_t romBanks = 2;//number of 16KiB ROM banks
+  uint32_t ramBanks = 0; // Number of 8KiB RAM banks
+  uint32_t RomBankMask = 1; // bank lines that exist on the board
+  uint32_t RamBankMask = 0;
+  uint16_t RomBank = 1; // selected bank for 4000 - 7FFF i.e MBC2, MBC3, MBC5
+  uint8_t MBC1_lo = 1;  // MBC1 5-bit bank register
+  uint8_t MBC1_hi = 0;  // MBC1 2-bit bank register
+  bool MBC1_mode = false; // MBC1 banking mode;
+  uint8_t RamBank = 0;    // 08-0C selects the clock register
+  bool RamEnabled = false;
+  bool DirtyRam = false;
+  std::string save_path; //<rom name>.sav
+
+  struct RTC {
+    uint64_t sec = 0;//clock value of last update
+    uint64_t last_update = 0; // host time of last update
+    bool halt = false;
+    bool carry = false;
+  }rtc;
+
+  uint8_t rtc_latched[5] = {0, 0, 0, 0, 0};
+  uint8_t latchPrev = 0xFF;
+
+  uint64_t RTC_Total() const;
+  void RTC_latch();
+  uint8_t RTC_read(uint8_t reg) const;
+  void RTC_write(uint8_t reg, uint8_t val);
+  void load_sav();
+  bool RAM_idx(uint16_t add, size_t& idx) const;
+
+public:
+  ~Cartridge();
+  bool sav_ram(); // writes the .sav file, true if it worked or there was nothing to save;
+  static void set_clock(time_t(*fn)());//lets the tests to replace the host clock
   void write(uint16_t addr, uint8_t val);
   uint8_t read(uint16_t address) const;
   uint8_t read_ram(uint16_t address) const;
