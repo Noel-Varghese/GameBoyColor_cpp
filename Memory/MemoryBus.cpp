@@ -1,5 +1,6 @@
 #include "../Cartridge/Cartridge.h"
 #include "../Log/logger.h"
+#include "../JOYPAD/JOYPAD.h"
 #include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include "../TIMER/timer.h"
@@ -127,7 +128,7 @@ static uint8_t IO_read(uint16_t addr) {
     return APU_read(addr); // reads and manages the audio
   if(addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46)return PPU_read(addr);
   switch(addr){
-  case 0xFF00: return (uint8_t)(0xC0 | (IO[0x00] & 0x30) | 0x0F);
+  case 0xFF00: return Joypad_read();
   case 0xFF02:
     return (uint8_t)(IO[0x02] | (CGB_mode ? 0x7C : 0x7E));
   case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return Timer_read(addr);//TIMA/TMA/DIV/TAC live in timer
@@ -212,7 +213,7 @@ static void IO_write(uint16_t addr, uint8_t val) {
   switch(addr){
     //FF00 is the joypad register
   case 0xFF00://special DMG registers
-    IO[0x00] = (uint8_t)(val & 0x30);
+    Joypad_write(val);
     return;
   case 0xFF02://serial control register
     IO[0x02] = val;

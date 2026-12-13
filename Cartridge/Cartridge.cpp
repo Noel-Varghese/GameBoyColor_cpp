@@ -1,6 +1,7 @@
 #include "../Log/logger.h"
 #include "Cartridge.h"
 #include <ctime>
+#include <ios>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -283,13 +284,193 @@ uint8_t Cartridge::read(uint16_t address) const{
   return off < rom.size() ? rom[off] : 0xFF;
 }
 
+bool Cartridge::RAM_idx(uint16_t add, size_t& idx)const {
+  if (ram.empty())
+    return false;
+  uint32_t bank = 0;
+  if (info.type == MBC1)
+    bank = MBC1_mode ? MBC1_hi : 0;
+  else if (info.type == MBC3 || info.type == MBC5)
+    bank = RamBank;
+  bank &= RamBankMask;
+  size_t off = (size_t)bank * 0x2000 + (add - 0xA000);
+  if (ram.size() < 0x2000)
+    off = (add - 0xA000) % ram.size();
+  if (off >= ram.size())
+    return false;
+  idx = off;
+  return true;
+}
+
 uint8_t Cartridge::read_ram(uint16_t address) const{
-  (void)address;
-  return 0xFF;
+  if (address < 0xA000 || address > 0xBFFF)
+    return 0xFF;
+  if (info.type == MBC2) {
+    if (!RamEnabled || ram.empty())
+      return 0xFF;
+    return (uint8_t)(ram[address & 0x1FF] | 0xF0);
+  }
+  if (!RamEnabled && info.type != NO_MBC)
+    return 0xFF;
+  if (info.type == MBC3 && RamBank >= 0x08 && RamBank <= 0x0C) {
+    return info.has_timer ? RTC_read(RamBank) : 0xFF;
+  }
+  size_t idx;
+  return RAM_idx(address, idx) ? ram[idx] : 0xFF;
 }
+
 void Cartridge::write_ram(uint16_t address, uint8_t value){
-  (void)address;
-  (void)value;
+  if (address < 0xA000 || address > 0xBFFF)
+    return;
+  if (info.type == MBC2) {
+    if (!RamEnabled || ram.empty())
+      return;
+    ram[address & 0x1FF] = (uint8_t)(value & 0x0F);
+    DirtyRam = true;
+    return;
+  }
+  if (!RamEnabled && info.type != NO_MBC)
+    return;
+  if (info.type == MBC3 && RamBank >= 0x08 && RamBank <= 0x0C) {
+    if (info.has_timer)
+      RTC_write(RamBank, value);
+    return;
+  }
+  size_t idx;
+  if (RAM_idx(address, idx)) {
+    ram[idx] = value;
+    DirtyRam = true;
+  }
 }
 
 
+// MBC real time clock
+
+uint64_t Cartridge::RTC_Total() const {
+  if (rtc.halt)
+    return rtc.sec;
+  int64_t now = (int64_t)clock_fn();
+  int64_t elapse = now - rtc.last_update;
+  return rtc.sec + (elapse > 0 ? (uint64_t)elapse : 0);
+}
+
+void Cartridge::RTC_latch() {
+  uint64_t total = RTC_Total();
+  uint64_t days = total / 86400;
+  bool carry = rtc.carry || days >= 512;
+  rtc_latched[0] = (uint8_t)(total % 60);
+  rtc_latched[1] = (uint8_t)((total / 60) % 60);
+  rtc_latched[2] = (uint8_t)((total / 3600) % 24);
+  rtc_latched[3] = (uint8_t)(days & 0xFF);
+  rtc_latched[4] = (uint8_t)(((days >> 8) & 0x01) | (rtc.halt ? 0x40 : 0) | (carry ? 0x80 : 0));
+}
+
+uint8_t Cartridge::RTC_read(uint8_t reg) const {
+  return rtc_latched[reg - 0x08];
+}
+
+void Cartridge::RTC_write(uint8_t reg, uint8_t val) {
+  uint64_t total = RTC_Total();
+  uint64_t days = total / 86400;
+  uint64_t sec = total % 60;
+  uint64_t min = (total / 60) % 60;
+  uint64_t hrs = (total / 3600) % 24;
+  switch (reg) {
+  case 0x08:
+    sec = val % 60;
+    break;
+  case 0x09:
+    min = val % 60;
+    return;
+  case 0x0A:
+    hrs = val % 24;
+    break;
+  case 0x0B:
+    days = (days & 0xFF) | ((uint64_t)(val & 0x01) << 8);
+    rtc.carry = (val & 0x80) != 0;
+    if (val & 0x40)
+      rtc.halt = true;
+    else if (rtc.halt)
+      rtc.halt = false;
+    break;
+  default:return;
+  }
+  rtc.sec = days * 86400 + hrs * 3600 + min * 60 + sec;
+  rtc.last_update = (int64_t)clock_fn();
+  DirtyRam = true;
+}
+
+void Cartridge::load_sav() {
+  std::ifstream f(save_path, std::ios::binary | std::ios::ate);
+  if (!f)
+    return;
+  std::streamsize size = f.tellg();
+  f.seekg(0, std::ios::beg);
+  if ((size_t)size < ram.size()) {
+    Log_WARN("save file is smaller than the cartridge RAM, ignoring: " + save_path);
+    return;
+  }
+  if (!ram.empty())
+    f.read(reinterpret_cast<char *>(ram.data()), (std::streamsize)ram.size());
+  if (info.has_timer && (size_t)size >= ram.size() + 17) {
+    uint8_t foot[17];
+    f.read(reinterpret_cast<char *>(foot), 17);
+    uint64_t seconds = 0, stamp = 0;
+    for (int i = 0; i < 8; i++) {
+      seconds |= (uint64_t)foot[i] << (8 * i);
+      stamp |= (uint64_t)foot[8 + i] << (8 * i);
+    }
+    rtc.sec = seconds;
+    rtc.last_update = (int64_t)stamp;
+    rtc.halt = (foot[16] & 0x01) != 0;
+    rtc.carry = (foot[16] & 0x02) != 0;
+  }
+  Log_INFO("loaded save: " + save_path);
+}
+
+bool Cartridge::sav_ram() {
+  if (!loaded || !info.has_battery || (ram.empty() && !info.has_timer))
+    return true;
+  std::string temp = save_path + ".tmp";
+  bool ok;
+  {
+    std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+    ok = f.good();
+    if (ok && !ram.empty()) {
+      f.write(reinterpret_cast<const char *>(ram.data()),
+              (std::streamsize)ram.size());
+      ok = f.good();
+    }
+    if (ok && info.has_timer) {
+      uint8_t foot[17];
+      uint64_t sec = rtc.sec, stamp = (uint64_t)rtc.last_update;
+      for (int i = 0; i < 8; i++) {
+        foot[i] = (uint8_t)(sec >> (8 * i));
+        foot[8 + i] = (uint8_t)(stamp >> (8 * i)); }
+      foot[16] = (uint8_t)((rtc.halt ? 1 : 0) | (rtc.carry ? 2 : 0));
+      f.write(reinterpret_cast<const char*>(foot), 17);
+      ok = f.good();
+    }
+    if (ok) {
+      f.flush();
+      ok = f.good();
+    }
+    f.close();
+    if(f.fail())ok = false;
+    }
+    if (ok && std::rename(temp.c_str(), save_path.c_str()) != 0)
+      ok = false;
+    if (!ok) {
+      std::remove(temp.c_str());
+      return false;
+    }
+    DirtyRam = false;
+    return true;
+}
+
+Cartridge::~Cartridge() {
+  if (loaded && info.has_battery && (DirtyRam || info.has_timer)) {
+    if (!sav_ram())
+      std::fprintf(stderr, "could not write the save file %s\n", save_path.c_str()); 
+  }
+}

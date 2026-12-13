@@ -1,6 +1,7 @@
 #include "CPU.h"
 #include "CPU_REG.h"
 #include "../HEART/heart.h"
+#include "../JOYPAD/JOYPAD.h"
 #include "../Cartridge/Cartridge.h"
 #include "../Memory/MemoryBus.h"
 #include "../Log/logger.h"
@@ -140,6 +141,14 @@ static void ServiceInterrupts(uint8_t pending) {//services one interrupt
 }
 
 bool CPU_step() {
+  if (stopped) {
+    if (is_any_pressed())
+      stopped = false;
+    else {
+      core_advance_cpu_clock(4);
+      return true;
+    }
+  }
   uint8_t pending = pendingInterrupts();
   if (halted) {//interrupt pending
     if (!pending) {//interupt pending
