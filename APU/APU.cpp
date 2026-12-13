@@ -18,7 +18,7 @@ static const int kChunkFrames = 512;
 static const int kBytesPerFrame = 2 * (int)sizeof(float);//one stereo float sample = 8 bytes
 static const int kTargetQueueBytes = (int)(kSampleRate / 20) * kBytesPerFrame;// ~50 ms of audio we try to keep waiting in the queue (the cushion)
 static const int kMaxQueuedBytes = kTargetQueueBytes * 4;//caps the audio at 76,800 bytes
-static const float kMaxRateSkew = 0.0f; // helps keep queue near the target
+static const float kMaxRateSkew = 0.01f; // helps keep queue near the target
 static const int kPadFrames = (int)(kSampleRate * 30 / 1000);
 static const float kSilence[kPadFrames * 2] = {};
 static const uint8_t kDuty[4][8] = {//square wave duty look up
@@ -81,6 +81,11 @@ struct NoiseCh{
   uint8_t volume;
   uint8_t env_timer;
 };
+
+static const int kWaveTrigDelay = 6;//dots between a trigger and the wave channel's first sample fetch
+static const int kWaveWindow = 2;//DMG only lets the CPU touch wave RAM within this many dots after the channel fetched a sample
+static const int kWaveCorruptWindow = 2;//retriggering when the channel is within this many dots of its NEXT wave RAM fetch corrupts wave RAM
+static int32_t wave_age = 1000;//dots since the wave channel last fetched a sample (1000 = "a long time ago")
 
 static bool cgb_mode = false;
 static bool power = true;
@@ -195,7 +200,7 @@ static void flush_audio(){
       if (SDL_PutAudioStreamData(stream, kSilence, (int)sizeof(kSilence)))
         queue += (int)sizeof(kSilence);
     }
-    avg_queued += ((float)queue - avg_queued) * 0.05;
+    avg_queued += ((float)queue - avg_queued) * 0.05f;
     float err =
         ((float)kTargetQueueBytes - avg_queued) / (float)kTargetQueueBytes;
     if (err > 1.f)
@@ -269,6 +274,9 @@ static void run_cycles(uint32_t n){
     sum_lft += mix_lft * (float)step;
     sum_rght += mix_rght * (float)step;
     sample_cycles += step;
+    wave_age += (int32_t)step;
+    if (wave_age > 1000)
+      wave_age = 1000;
     sample_acc += step * cur_rate;
     //timers count down according to the cycles advanced
     sq1.timer -= (uint32_t)step;
@@ -290,6 +298,7 @@ static void run_cycles(uint32_t n){
     if(wav.timer == 0){
       wav.timer = wave_period(wave_freq());
       wav.pos = (uint8_t)((wav.pos + 1) & 31);
+      wave_age = 0;
       changed = true;
     }
     if(noise.timer == 0){
@@ -473,11 +482,16 @@ void APU_div_event() {
   recompute_mix();
 }
 
+static inline bool WaveRamAccessible(){ return cgb_mode || wave_age < kWaveWindow; }
+
 uint8_t APU_read(uint16_t address) {
   if (address >= 0xFF30 && address <= 0xFF3F) {
     uint8_t idx = (uint8_t)(address - 0xFF30);
-    if (wav.enabled)
+    if (wav.enabled){
+      if (!WaveRamAccessible())
+        return 0xFF;
       idx = (uint8_t)(wav.pos >> 1);
+    }
     return wave_RAM[idx];
   }
   if (cgb_mode && address == 0xFF76)//FF76 audio register
@@ -523,6 +537,8 @@ static void powerOFF() {
   sq1.enabled = sq2.enabled = wav.enabled = noise.enabled = false;
   sq1.dac = sq2.dac = wav.dac = noise.dac = false;
   sweepEnabled = false;
+  if (cgb_mode)
+    sq1.length = sq2.length = wav.length = noise.length = 0;
   power = false;
 }
 
@@ -544,8 +560,11 @@ void APU_write(uint16_t add, uint8_t value) {
   //wave RAM writes to FF30 to FF3F
   if (add >= 0xFF30 && add <= 0xFF3F) {
     uint8_t idx = (uint8_t)(add - 0xFF30);
-    if (wav.enabled)
+    if (wav.enabled) {
+      if (!WaveRamAccessible())
+        return;
       idx = (uint8_t)(wav.pos >> 1);
+    }
     wave_RAM[idx] = value;
     return;
   }
@@ -561,8 +580,15 @@ void APU_write(uint16_t add, uint8_t value) {
     recompute_mix();
     return;
   }
-  if (!power || add < 0xFF10 || add > 0xFF25)//prevents writes when APU is powered off
-    return;
+  if(add < 0xFF10 || add > 0xFF25)return;
+  if (!power){//prevents writes when APU is powered off
+    const bool DMGlenReg =
+        (add == 0xFF11 || add == 0xFF16 || add == 0xFF1B || add == 0xFF20);
+    if (cgb_mode || !DMGlenReg)
+      return;
+    if (add == 0xFF11 || add == 0xFF16)
+      value &= 0x3F;
+  }
   switch (add) {
     //NR10 - FF10: Sweep
   case 0xFF10:
@@ -659,11 +685,21 @@ void APU_write(uint16_t add, uint8_t value) {
     break;
   case 0xFF1E: {
     bool was = (R(0xFF1E) & 0x40) != 0;
+    const bool wasPlayin = wav.enabled;
+    const bool corrupt = !cgb_mode && wasPlayin && wav.timer <= kWaveCorruptWindow;
     regs[0x0E] = value;
     if (nrx4_write(value, was, wav.length, 256, wav.enabled)) {
+      if (corrupt) {
+        const unsigned off = (((unsigned)wav.pos + 1) >> 1) & 0xF;
+        if (off < 4)
+          wave_RAM[0] = wave_RAM[off];
+        else
+	  memcpy(wave_RAM, wave_RAM + (off & ~3u), 4);
+      }
       wav.enabled = wav.dac;
-      wav.timer = wave_period(wave_freq());
+      wav.timer = wave_period(wave_freq()) + kWaveTrigDelay;
       wav.pos = 0;
+      wave_age = 1000;
     }
     break;
   }
