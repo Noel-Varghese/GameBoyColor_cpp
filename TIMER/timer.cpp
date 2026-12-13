@@ -42,8 +42,11 @@ void Timer_init() {
   reloadedThisTick = false;
 }
 
+static inline uint16_t apu_div_bit(){return MemoryBus_DoubleSpeed() ? 0x2000: 0x1000;}
+
 void TimerTick(uint8_t cycles) {
   reloadedThisTick = false;
+  const uint16_t apu_bit = apu_div_bit();
   for (uint8_t i = 0; i < cycles; i++) {
     if (reload_CountDown && --reload_CountDown == 0) {
       TIMA = TMA;
@@ -56,7 +59,7 @@ void TimerTick(uint8_t cycles) {
     bool after = TimerSignal(div_counter, TAC);
     if (before && !after)
       incrementTIMA();
-    if((oldCounter & 0x1000) && !(div_counter & 0x1000)) APU_div_event();
+    if((oldCounter & apu_bit) && !(div_counter & apu_bit)) APU_div_event();
   }
 }
 
@@ -78,7 +81,7 @@ void Timer_write(uint16_t add, uint8_t val) {
   case 0xFF04:
     if (TimerSignal(div_counter, TAC))
       incrementTIMA();
-    if (div_counter & 0x1000)
+    if (div_counter & apu_div_bit())
       APU_div_event();
     div_counter = 0;
     break;

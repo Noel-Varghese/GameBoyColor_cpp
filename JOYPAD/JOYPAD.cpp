@@ -3,6 +3,7 @@
 
 static uint8_t pressed = 0;
 static uint8_t select_bits = 0x30;
+static bool wake_req = false;
 
 static uint8_t ip_lines() {
   uint8_t lines = 0x0F;
@@ -20,6 +21,8 @@ void Joypad_init() {
 
 void Joypad_set(uint8_t pressed_mask) {
   uint8_t b4 = ip_lines();
+  if (pressed_mask & (uint8_t)~pressed)
+    wake_req = true;
   pressed = pressed_mask;
   uint8_t after = ip_lines();
   if (b4 & (uint8_t)~after)
@@ -40,4 +43,10 @@ void Joypad_write(uint8_t val) {
 
 bool is_any_pressed() {
   return pressed != 0;
+}
+
+bool JoypadConsumeWake() {
+  bool res = wake_req;
+  wake_req = false;
+  return res;
 }

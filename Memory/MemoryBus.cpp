@@ -199,9 +199,6 @@ static void serial_transfer(){//captures serial output
 }
 
 static void IO_write(uint16_t addr, uint8_t val) {
-  if (addr >= 0xFF04 && addr <= 0xFF07) {
-    Timer_write(addr, val);//DIV reset, TIMA, TMA, TAC go to the timer
-  }
   if (addr >= 0xFF10 && addr <= 0xFF3F) {
     APU_write(addr, val);
     return;

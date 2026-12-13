@@ -25,7 +25,7 @@ static constexpr uint32_t CYCLES_PER_FRAME = 70224;//The clock speed is 4,194,30
 --->each scanline takes 456 T-cycles.The Graphics chip takes time drawing lines
 -->hence, 154*456 = 70224
 */
-static constexpr int64_t FRAME_TIME_NS = 16742706;
+static constexpr int64_t FRAME_TIME_NS = 16742706;//kept for reference , pacing uses total_dots
 /*
 The CPU does 4,194,304 cycles in one second, so one frame's worth of cycles takes:
 70,224/4,194,304 = 0.01674....seconds
@@ -40,7 +40,9 @@ static SDL_Renderer *renderer = nullptr;
 static SDL_Texture* texture = nullptr;
 static bool quit_req = false;
 static uint32_t frame_cycle = 0;
-static std::chrono::steady_clock::time_point frame_begin;
+static uint64_t total_dots = 0;//ever dot emulated so far
+static uint64_t paced_dot = 0;//dots the pacing code
+static std::chrono::steady_clock::time_point frame_deadline;
 static void coreSleepUntil(std::chrono::steady_clock::time_point target);
 
 int coreInit(int argc, char** argv){
@@ -105,7 +107,9 @@ int coreInit(int argc, char** argv){
 void coreRun(){
   CPU_reset();
   frame_cycle = 0;
-  frame_begin = std::chrono::steady_clock::now();
+  total_dots = 0;
+  paced_dot = 0;
+  frame_deadline = std::chrono::steady_clock::now();
   while(!quit_req){
     if (!CPU_step())
       break; // unknown_opcode == stop
@@ -138,29 +142,41 @@ void coreOnFrame(){
 
   const bool *keys = SDL_GetKeyboardState(nullptr);
   uint8_t pressed = 0;
-  if (keys[SDL_SCANCODE_RIGHT]) pressed |= JOY_RIGHT; 
-  if (keys[SDL_SCANCODE_LEFT]) pressed |= JOY_LEFT; 
-  if (keys[SDL_SCANCODE_UP]) pressed |= JOY_UP; 
-  if (keys[SDL_SCANCODE_DOWN]) pressed |= JOY_DOWN;
-  if (keys[SDL_SCANCODE_Z]) pressed |= JOY_A; 
-  if (keys[SDL_SCANCODE_X]) pressed |= JOY_B; 
-  if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; 
-  if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; 
+  if (keys[SDL_SCANCODE_D]) pressed |= JOY_RIGHT;// D
+  if (keys[SDL_SCANCODE_A]) pressed |= JOY_LEFT; // A
+  if (keys[SDL_SCANCODE_W]) pressed |= JOY_UP; // W
+  if (keys[SDL_SCANCODE_S]) pressed |= JOY_DOWN;// S
+  if (keys[SDL_SCANCODE_Z]) pressed |= JOY_A; // Z
+  if (keys[SDL_SCANCODE_X]) pressed |= JOY_B; // X
+  if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; // RIGHT SHIFT
+  if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; // BACKSPACE
   Joypad_set(pressed); 
   SDL_UpdateTexture(texture, nullptr, PPU_FrameBuffer(), SCREEN_WIDTH * (int)sizeof(uint32_t));//for the PPU
   SDL_RenderClear(renderer);
   SDL_RenderTexture(renderer, texture, nullptr, nullptr);
   SDL_RenderPresent(renderer);
-
-  auto target = frame_begin + std::chrono::nanoseconds(FRAME_TIME_NS);
-  if(std::chrono::steady_clock::now() < target) coreSleepUntil(target);
-  frame_begin = std::chrono::steady_clock::now();
+  /*
+    OLD CODE waited "one frame" after the END of the previous wait (frame_begin = now), so every
+    tiny oversleep piled up and the game ran a bit slow. The audio was still made at the exact speed,
+    so the sound card slowly ran out of audio -> crackles and lag. Now we keep an ABSOLUTE deadline
+    and move it forward by exactly the amount of game time that was emulated (1 dot = 1953125/8192 ns).
+    Counting real emulated dots also fixes short frames (LCD turned off/on) being stretched to a full frame.
+   */
+  const uint64_t dots_done = total_dots - paced_dot;
+  paced_dot = total_dots;
+  frame_deadline +=
+      std::chrono::nanoseconds((int64_t)(dots_done * 1953125ULL / 8192ULL));
+  const auto now = std::chrono::steady_clock::now();
+  if (now < frame_deadline)
+    coreSleepUntil(frame_deadline);
+  else if(now - frame_deadline > std::chrono::milliseconds(100))frame_deadline = now;
 }
 
 void core_advance_cpu_clock(uint8_t clocks){
   TimerTick(clocks);
   uint8_t dots = MemoryBus_DoubleSpeed() ? (uint8_t)(clocks >> 1) : clocks;
   frame_cycle += dots;
+  total_dots += dots;
   PPU_tick(dots);
   APU_TICK(dots);
 }

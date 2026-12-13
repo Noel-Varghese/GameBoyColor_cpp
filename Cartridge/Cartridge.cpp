@@ -116,15 +116,14 @@ bool Cartridge::load(const char* path){
     Log_WARN("unknown ROM size code in the header, using the file size instead");
   }
   size_t RAMbytes = 0;
-  if (info.type == MBC2) {
+  if (NewInfo.type == MBC2) {
     RAMbytes = 512;
   } else {
     uint8_t code = data[0x0149];
     bool valid = code <= 0x05;
     RAMbytes = valid ? RAMBytesFromCode(code) : 0;
     if (code == 0)
-      Log_WARN("RAM size code 01 is not used by licensed cartridges, treating "
-               "it as 2 KiB");
+      Log_WARN("RAM size code 0x00 is not used by licensed cartridges, treating");
     if (!valid)
       Log_WARN("unknown RAM size code in the header");
     if (NewInfo.has_ram && RAMbytes == 0) {
@@ -142,16 +141,16 @@ bool Cartridge::load(const char* path){
   }
   rom.swap(data); // new cartridge replaces the old one
   info = NewInfo;
-  RomBank = NewRomBanks;
-  RomBankMask = pow2_cell(RomBank) - 1;
+  romBanks = NewRomBanks;
+  RomBankMask = pow2_cell(romBanks) - 1;
   ram.assign(RAMbytes, 0);
   ramBanks = RAMbytes ? (uint32_t)((RAMbytes + 0x1FFF) / 0x2000) : 0;
   RamBankMask = ramBanks ? pow2_cell(ramBanks) - 1 : 0;
-  romBanks = 1;
+  RomBank = 1;
   MBC1_lo = 1;
   MBC1_hi = 0;
   MBC1_mode = false;
-  ramBanks = 0;
+  RamBank = 0;
   RamEnabled = false;
   DirtyRam = false;
   latchPrev = 0xFF;
@@ -257,7 +256,7 @@ void Cartridge::write(uint16_t addr, uint8_t val){
       latchPrev = val;
     }
     break;
-  MBC5:
+  case MBC5:
     if(addr < 0x2000) RamEnabled = (val & 0x0F) == 0x0A;
     else if(addr < 0x3000) RomBank = (uint16_t)((RomBank & 0x100) | val);
     else if(addr < 0x4000) RomBank = (uint16_t)((RomBank & 0x0FF) | ((val & 0x01) << 8));
@@ -276,7 +275,14 @@ uint8_t Cartridge::read(uint16_t address) const{
     if(info.type == MBC1 && MBC1_mode) bank = ((uint32_t)MBC1_hi << 5) & RomBankMask;
   } else {
     switch (info.type) {
-    case MBC1: bank = (((uint32_t)MBC1_hi << 5) | MBC1_lo) & RomBankMask; break;
+    case MBC1:
+      bank = (((uint32_t)MBC1_hi << 5) | MBC1_lo) & RomBankMask;
+      break;
+    case MBC2:
+    case MBC3:
+    case MBC5:
+      bank = RomBank & RomBankMask;
+      break;
     default: bank = 1;break;
     }
   }
@@ -292,6 +298,8 @@ bool Cartridge::RAM_idx(uint16_t add, size_t& idx)const {
     bank = MBC1_mode ? MBC1_hi : 0;
   else if (info.type == MBC3 || info.type == MBC5)
     bank = RamBank;
+  else if (info.type == MBC3 && bank > 3)
+    return false;
   bank &= RamBankMask;
   size_t off = (size_t)bank * 0x2000 + (add - 0xA000);
   if (ram.size() < 0x2000)
@@ -362,7 +370,10 @@ void Cartridge::RTC_latch() {
   rtc_latched[1] = (uint8_t)((total / 60) % 60);
   rtc_latched[2] = (uint8_t)((total / 3600) % 24);
   rtc_latched[3] = (uint8_t)(days & 0xFF);
-  rtc_latched[4] = (uint8_t)(((days >> 8) & 0x01) | (rtc.halt ? 0x40 : 0) | (carry ? 0x80 : 0));
+  rtc_latched[4] = (uint8_t)(((days >> 8) & 0x01) | (rtc.halt ? 0x40 : 0) |
+                             (carry ? 0x80 : 0));
+  if (days >= 512)
+    rtc.carry = true;
 }
 
 uint8_t Cartridge::RTC_read(uint8_t reg) const {
@@ -381,11 +392,14 @@ void Cartridge::RTC_write(uint8_t reg, uint8_t val) {
     break;
   case 0x09:
     min = val % 60;
-    return;
+    break;
   case 0x0A:
     hrs = val % 24;
     break;
   case 0x0B:
+    days = (days & 0x100) | val;
+    break;
+  case 0x0C:
     days = (days & 0xFF) | ((uint64_t)(val & 0x01) << 8);
     rtc.carry = (val & 0x80) != 0;
     if (val & 0x40)

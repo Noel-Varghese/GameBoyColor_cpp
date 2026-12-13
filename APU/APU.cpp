@@ -15,8 +15,12 @@
 static const uint32_t kCPUClock = 4194304;//the master clock;everything derives the timing from this
 static const uint32_t kSampleRate = 48000;//output buffer rate
 static const int kChunkFrames = 512;
-static const int kMaxQueuedBytes = (int)(kSampleRate * 2 * sizeof(float)/5);//caps the audio at 76,800 bytes
-
+static const int kBytesPerFrame = 2 * (int)sizeof(float);//one stereo float sample = 8 bytes
+static const int kTargetQueueBytes = (int)(kSampleRate / 20) * kBytesPerFrame;// ~50 ms of audio we try to keep waiting in the queue (the cushion)
+static const int kMaxQueuedBytes = kTargetQueueBytes * 4;//caps the audio at 76,800 bytes
+static const float kMaxRateSkew = 0.0f; // helps keep queue near the target
+static const int kPadFrames = (int)(kSampleRate * 30 / 1000);
+static const float kSilence[kPadFrames * 2] = {};
 static const uint8_t kDuty[4][8] = {//square wave duty look up
   {0, 0, 0, 0, 0, 0, 0, 1},
   {1, 0, 0, 0, 0, 0, 0, 1},
@@ -105,7 +109,11 @@ static float sum_lft = 0.f, sum_rght = 0.f;
 static float cap_lft = 0.f, cap_rght = 0.f;//checks capacitor state
 static float charge_factor = 0.f;//capacitor charge and discharge
 
-static SDL_AudioStream* stream = nullptr;//audio output stream
+static SDL_AudioStream *stream = nullptr; // audio output stream
+uint32_t cur_rate = kSampleRate; // samples per emulated secon right now
+static bool aud_playing = false;//false while we r still filling in the cushion 
+static float avg_queued = 0.f;//smoothed queue size , cuz SDL drains the queu in big steps
+static uint32_t underruns = 0, drop = 0;//counters shown in the debug line
 static float out_buffer[kChunkFrames * 2];//temporary storage for audio output
 static int out_count = 0;//keeps track of output samples
 
@@ -179,13 +187,36 @@ static void recompute_mix(){
 }
 
 static void flush_audio(){
-  if(stream){
+  if (stream) {
+    const int chunk_bytes = out_count * kBytesPerFrame;
     int queue = SDL_GetAudioStreamQueued(stream);
-    if (queue < kMaxQueuedBytes){
-      if (!SDL_PutAudioStreamData(stream, out_buffer,
-				  out_count * 2 * (int)sizeof(float))) {
-	Log_ERROR(std::string("Audio submission failed: ") + SDL_GetError());
+    if (aud_playing && queue == 0) {
+      underruns++;
+      if (SDL_PutAudioStreamData(stream, kSilence, (int)sizeof(kSilence)))
+        queue += (int)sizeof(kSilence);
+    }
+    avg_queued += ((float)queue - avg_queued) * 0.05;
+    float err =
+        ((float)kTargetQueueBytes - avg_queued) / (float)kTargetQueueBytes;
+    if (err > 1.f)
+      err = 1.f;
+    if (err < -1.f)
+      err = -1.f;
+    cur_rate = aud_playing
+                   ? (uint32_t)((float)kSampleRate * (1.f + err * kMaxRateSkew))
+                   : kSampleRate;
+    if (queue + chunk_bytes <= kMaxQueuedBytes) {
+      if (!SDL_PutAudioStreamData(stream, out_buffer, chunk_bytes)) {
+	 Log_ERROR(std::string("Audio submission failed: ") + SDL_GetError());
       }
+      queue += chunk_bytes;
+    } else {
+      drop++;
+    }
+    if (!aud_playing && queue >= kTargetQueueBytes) {
+      SDL_ResumeAudioStreamDevice(stream);
+      aud_playing = true;
+      avg_queued = (float)queue;
     }
   }
   out_count = 0;
@@ -201,6 +232,14 @@ static void emit_sample(){
   //update capacitor state
   cap_lft = left - out_lft * charge_factor;
   cap_rght = right - out_rght * charge_factor;
+  if (out_lft > 1.f)
+    out_lft = 1.f;
+  else if (out_lft < -1.f)
+    out_lft = -1.f;
+  if (out_rght > 1.f)
+    out_rght = 1.f;
+  else if (out_rght < -1.f)
+    out_rght = -1.f;
   out_buffer[out_count * 2] = out_lft;
   out_buffer[out_count * 2+1] = out_rght;
   out_count++;
@@ -209,7 +248,7 @@ static void emit_sample(){
   sample_cycles = 0;
 #if APU_DEBUG
   if (++dbg_samples % kSampleRate == 0) {
-    fprintf(stderr, "[APU] %u samples, %u reg_writes, queued=%d bytes, mix=%.3f/%.3f\n", (unsigned)dbg_samples, (unsigned)dbg_writes, stream ? SDL_GetAudioStreamQueued(stream) : -1, mix_lft, mix_rght);
+    fprintf(stderr, "[APU] %u samples, %u reg_writes, queued=%d bytes, mix=%.3f/%.3f, rate=%u, underruns=%u, drops=%u\n", (unsigned)dbg_samples, (unsigned)dbg_writes, stream ? SDL_GetAudioStreamQueued(stream) : -1, mix_lft, mix_rght, (unsigned)cur_rate, (unsigned)underruns, (unsigned)drop);
   }
 #endif
   //flush the buffer when full
@@ -220,7 +259,7 @@ static void emit_sample(){
 static void run_cycles(uint32_t n){
   while(n > 0){
     uint32_t step = n;
-    uint32_t toSample = (kCPUClock - sample_acc + kSampleRate - 1)/ kSampleRate;
+    uint32_t toSample = (kCPUClock - sample_acc + cur_rate - 1)/ cur_rate;
     if(toSample < step) step = toSample;
     if((uint32_t)sq1.timer < step) step = (uint32_t)sq1.timer;
     if((uint32_t)sq2.timer < step) step = (uint32_t)sq2.timer;
@@ -230,7 +269,7 @@ static void run_cycles(uint32_t n){
     sum_lft += mix_lft * (float)step;
     sum_rght += mix_rght * (float)step;
     sample_cycles += step;
-    sample_acc += step * kSampleRate;
+    sample_acc += step * cur_rate;
     //timers count down according to the cycles advanced
     sq1.timer -= (uint32_t)step;
     sq2.timer -= (uint32_t)step;
@@ -301,6 +340,11 @@ void APU_init(bool cgb) {
   sum_lft = 0.f;
   sum_rght = 0.f;
   out_count = 0;
+  cur_rate = kSampleRate;
+  aud_playing = false;
+  avg_queued = (float)kTargetQueueBytes;
+  underruns = 0;
+  drop = 0;
   recompute_mix();
   cap_lft = mix_lft;
   cap_rght = mix_rght;
@@ -315,8 +359,7 @@ void APU_init(bool cgb) {
     Log_WARN(std::string("could not open audio, running without sound") +
              SDL_GetError());
     return;
-  } // start audio playback
-    SDL_ResumeAudioStreamDevice(stream);
+  } 
     Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
 #if APU_DEBUG
   fprintf(stderr, "[APU] init: cgb=%d stream=%s\n", (int)cgb, stream ? "OK" : "NULL");

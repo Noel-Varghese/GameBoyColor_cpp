@@ -17,3 +17,4 @@ void Joypad_set(uint8_t pressed_mask);
 uint8_t Joypad_read();
 void Joypad_write(uint8_t val);
 bool is_any_pressed();
+bool JoypadConsumeWake();

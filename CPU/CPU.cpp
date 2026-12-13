@@ -142,7 +142,7 @@ static void ServiceInterrupts(uint8_t pending) {//services one interrupt
 
 bool CPU_step() {
   if (stopped) {
-    if (is_any_pressed())
+    if (JoypadConsumeWake())
       stopped = false;
     else {
       core_advance_cpu_clock(4);
@@ -163,7 +163,9 @@ bool CPU_step() {
   } 
   [[maybe_unused]] const uint16_t PC = registers.PC;
   CPU_fetch();
+#ifdef CPU_TRACE//the per-instruction trace is OFF by default now. In debug builds it printed ~100,000 lines/second, which made the whole emulator (frames AND sound) lag. Build with -DCPU_TRACE to get it back.
   LOG_DEBUG(trace_line(PC));
+  #endif
   bool ok = CPU_execute();
   if(ime_delay && --ime_delay == 0) ime = true;
   return ok;
@@ -576,18 +578,18 @@ void CB_SRL(){
 }
 
 void CB_BIT(){
-  BIT((cb_opcode >> 3) & 0x70, get_r8(cb_opcode));
+  BIT((cb_opcode >> 3) & 0x07, get_r8(cb_opcode));
 }
 
 void CB_SET(){
   uint8_t v = get_r8(cb_opcode);
-  SET((cb_opcode >> 3) & 0x70, v);
+  SET((cb_opcode >> 3) & 0x07, v);
   set_r8(cb_opcode, v);
 }
 
 void CB_RES(){
   uint8_t v = get_r8(cb_opcode);
-  RES((cb_opcode >> 3) & 0x70, v);
+  RES((cb_opcode >> 3) & 0x07, v);
   set_r8(cb_opcode, v);
 }
 
