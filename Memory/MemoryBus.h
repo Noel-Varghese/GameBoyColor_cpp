@@ -18,7 +18,8 @@ void MemoryBusRequestInterrupt(uint8_t bit);
 void MemoryBus_hdma_hblank();
 
 const uint8_t* MemoryBus_VRAM(int blank);
-const uint8_t* MemoryBus_OAM();
+const uint8_t *MemoryBus_OAM();
+void MemoryBusOAM_bug(uint8_t kind);
 const uint8_t* MemoryBus_BG_pallete();
 const uint8_t* MemoryBus_OBJECT_pallete();
 

@@ -63,6 +63,7 @@ Mode	Name	Purpose
     bool OAM_accessible() const {
       return !LCD_ON() || mode_ == PPUMode::HBlank || mode_ == PPUMode::VBlank;
     }
+    void OAM_bug(int kind, uint8_t *oam);
 
   private:
     // timing and stats
@@ -97,6 +98,7 @@ Mode	Name	Purpose
     bool statLine = false;//combines stat interrupt line
     uint8_t windowLine_ = 0;//window line counter
     bool FrameReady_ = false; // a compelete frame is ready for presentation
+    bool lcdFirstLine_ = false;
 
     std::array<uint32_t, ppu::kWIDTH * ppu::kHEIGHT> frame_{};
 
@@ -122,3 +124,4 @@ const uint32_t *PPU_FrameBuffer();
 bool PPU_LCD_ON();
 bool PPU_VRAM_accessible();
 bool PPU_OAM_accessible();//dedicated 160 byte memory region
+void PPU_OAM_bug(int kind, uint8_t* oam);

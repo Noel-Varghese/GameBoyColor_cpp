@@ -115,7 +115,7 @@ static float cap_lft = 0.f, cap_rght = 0.f;//checks capacitor state
 static float charge_factor = 0.f;//capacitor charge and discharge
 
 static SDL_AudioStream *stream = nullptr; // audio output stream
-uint32_t cur_rate = kSampleRate; // samples per emulated secon right now
+static uint32_t cur_rate = kSampleRate; // samples per emulated secon right now
 static bool aud_playing = false;//false while we r still filling in the cushion 
 static float avg_queued = 0.f;//smoothed queue size , cuz SDL drains the queu in big steps
 static uint32_t underruns = 0, drop = 0;//counters shown in the debug line
