@@ -93,6 +93,10 @@ int coreInit(int argc, char** argv){
   
   //Memory Bus
   bool cgb = cart.is_cgb();
+  if (parser.isForceDMG()) {//needed for Blargg's test for OAM_bug
+    cgb = false;
+    Log_INFO("Forcing DMG (original Game Boy) mode");
+  }
   MemoryBus_init(&cart, cgb);
   Timer_init();
   PPU_init(cgb);

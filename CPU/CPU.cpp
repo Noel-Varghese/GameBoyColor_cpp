@@ -175,6 +175,7 @@ void cpu_nop() {} //0x00
 void cpu_LD_BC_nn() { registers.BC = fetch16(); } //0x01
 void cpu_LD_BC_A() { mem_write(registers.BC, registers.A); } //0x02
 void cpu_INC_BC() {
+  oam_bug_idu(registers.BC);
   registers.BC++;
   core_advance_cpu_clock(4);
 } //0x03
@@ -194,6 +195,7 @@ void cpu_LD_a16_SP() {
 void cpu_ADD_HL_BC() {ALU_ADD_HL(registers.BC);}//0x09
 void cpu_LD_A_BC() {registers.A = mem_read(registers.BC);} //0x0A
 void cpu_DEC_BC() {
+  oam_bug_idu(registers.BC);
   registers.BC--;
   core_advance_cpu_clock(4);
 } //0x0B
@@ -222,6 +224,7 @@ void cpu_STOP_n() {
 void cpu_LD_DE_nn() {registers.DE = fetch16();} //0x11
 void cpu_LD_DE_A() {mem_write(registers.DE, registers.A);} //0x12
 void cpu_INC_DE() {
+  oam_bug_idu(registers.DE);
   registers.DE++;
   core_advance_cpu_clock(4);
 } //0x13
@@ -233,6 +236,7 @@ void cpu_JR_n() {JR(true);} //0x18
 void cpu_ADD_HL_DE() {ALU_ADD_HL(registers.DE);} //0x19
 void cpu_LD_A_DE() {registers.A = mem_read(registers.DE);} //0x1A
 void cpu_DEC_DE() {
+  oam_bug_idu(registers.DE);
   registers.DE--;
   core_advance_cpu_clock(4);
 } //0x1B
@@ -247,6 +251,7 @@ void cpu_LD_HL_A_INC() {
 	    registers.A);
 } //0x22
 void cpu_INC_HL() {
+  oam_bug_idu(registers.HL);
   registers.HL++;
   core_advance_cpu_clock(4);
 } //0x23
@@ -257,8 +262,9 @@ void cpu_LD_H_n() {
 void cpu_DAA() {ALU_DAA();} //0x27
 void cpu_JR_Z_n() {JR(cond());} //0x28
 void cpu_ADD_HL_HL() {ALU_ADD_HL(registers.HL);} //0x29
-void cpu_LD_A_HL_INC() {registers.A = mem_read(registers.HL++);} //0x2A
+void cpu_LD_A_HL_INC() {registers.A = mem_read(registers.HL++, true);} //0x2A
 void cpu_DEC_HL() {
+  oam_bug_idu(registers.HL);
   registers.HL--;
   core_advance_cpu_clock(4);
 } //0x2B
@@ -276,6 +282,7 @@ void cpu_LD_HL_A_DEC() {
 	    registers.A);
 } //0x32
 void cpu_INC_SP() {
+  oam_bug_idu(registers.SP);
   registers.SP++;
   core_advance_cpu_clock(4);
 } //0x33
@@ -287,8 +294,9 @@ void cpu_LD_HL_n() {
 void cpu_SCF() {setFlagz(flag_z(), false, false, true);} //0x37
 void cpu_JR_C_n() {JR(cond());} //0x38
 void cpu_ADD_HL_SP() {ALU_ADD_HL(registers.SP);} //0x39
-void cpu_LD_A_HL_DEC() {registers.A = mem_read(registers.HL--);} //0x3A
+void cpu_LD_A_HL_DEC() {registers.A = mem_read(registers.HL--, true);} //0x3A
 void cpu_DEC_SP() {
+  oam_bug_idu(registers.SP);
   registers.SP--;
   core_advance_cpu_clock(4);
 } //0x3B

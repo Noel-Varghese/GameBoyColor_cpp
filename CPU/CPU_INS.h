@@ -9,12 +9,25 @@ static inline bool flag_c(){ return (registers.F & FLAG_C) != 0; }
 
 //inorder to read and write the memory bus
 
-static uint8_t mem_read(uint16_t address){
+enum { OAM_BUG_WRITE = 0, OAM_BUG_READ = 1, OAM_BUG_READ_IDU = 2 };
+static inline bool in_oam_range(uint16_t a) {
+  return a >= 0xFE00 && a <= 0xFEFF;
+}
+static inline void oam_bug_idu(uint16_t before) {
+  if (in_oam_range(before))
+    MemoryBusOAM_bug(OAM_BUG_WRITE);
+}
+
+
+static uint8_t mem_read(uint16_t address, bool idu = false) {
+  if (in_oam_range(address))
+    MemoryBusOAM_bug(idu ? OAM_BUG_READ_IDU : OAM_BUG_READ);
   core_advance_cpu_clock(4);//explain how many T-cycles are consumed  
   return MemoryBus_read(address);//reads a byte from the memory
 }
 
-static void mem_write(uint16_t address, uint8_t value){
+static void mem_write(uint16_t address, uint8_t value) {
+  if(in_oam_range(address)) MemoryBusOAM_bug(OAM_BUG_WRITE);
   core_advance_cpu_clock(4);
   MemoryBus_write(address, value);//send the data to the memory bus; TO BE CONTINUED ONCE MEMORY_BUS.h/.cpp is done
 }
@@ -230,12 +243,13 @@ static void push16(uint16_t v){
 }
 
 static uint16_t pop16(){
-  uint8_t low = mem_read(registers.SP++);
+  uint8_t low = mem_read(registers.SP++, true);
   uint8_t high = mem_read(registers.SP++);
   return (uint16_t)((high << 8) | low);
 }
 
-static void PUSH(uint16_t v){
+static void PUSH(uint16_t v) {
+  oam_bug_idu(registers.SP);
   core_advance_cpu_clock(4);
   push16(v);
 }//consumes the cycles or inotherwords adds into the cycles
@@ -262,7 +276,8 @@ static void JP(bool take){
 
 static void CALL(bool take){
   uint16_t address = fetch16();
-  if(take){
+  if (take) {
+    oam_bug_idu(registers.SP);
     core_advance_cpu_clock(4);
     push16(registers.PC);
     registers.PC = address;
@@ -277,7 +292,8 @@ static void RET_CC(bool take){
   }
 }
 
-static void RST(uint8_t target){
+static void RST(uint8_t target) {
+  oam_bug_idu(registers.SP);
   core_advance_cpu_clock(4);
   push16(registers.PC);
   registers.PC = target;

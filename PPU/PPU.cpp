@@ -3,6 +3,8 @@
 #include <algorithm> 
 #include <cstdint>
 #include <cstring>
+static const int kLcdOnStartDots = 4;
+static const int kOamBugRowBias = 1;
 
 using namespace ppu;
 
@@ -75,6 +77,7 @@ int PPU::PhaseBound() const {
 
 void PPU::EOL() {
   dots_ = 0;
+  lcdFirstLine_ = false;
   ly_++;
   if (ly_ == kTotalLines) {
     ly_ = 0;
@@ -125,6 +128,7 @@ void PPU::tick(uint32_t dots) {
 void PPU::LCDturn_OFF() {
   ly_ = 0;
   dots_ = 0;
+  lcdFirstLine_ = false;
   mode_ = PPUMode::HBlank;
   windowLine_ = 0;
   lycFlag_ = false;
@@ -134,7 +138,8 @@ void PPU::LCDturn_OFF() {
 
 void PPU::LCDturn_ON() {
   ly_ = 0;
-  dots_ = 0;
+  dots_ = kLcdOnStartDots;
+  lcdFirstLine_ = true;
   mode_ = PPUMode::OAMSearch;
   windowLine_ = 0;
   update_LYC();
@@ -146,6 +151,38 @@ bool PPU::consumeFrameReady() {
   bool ready = FrameReady_;
   FrameReady_ = false;
   return ready;
+}
+
+void PPU::OAM_bug(int kind, uint8_t *oam) {
+  if (CGB_ || !LCD_ON() || mode_ != PPUMode::OAMSearch || ly_ >= ppu::kHEIGHT ||
+      lcdFirstLine_)
+    return;
+  const int row = (int)(dots_ >> 2) + kOamBugRowBias;
+  if (row < 1 || row > 19)
+    return;
+  auto word = [&](int r, int w) -> uint16_t {
+    return (uint16_t)(oam[r * 8 + w * 2] | (oam[r * 8 + w * 2 + 1] << 8));
+  };
+  auto set_word0 = [&](int r, uint16_t v) {
+    oam[r * 8] = (uint8_t)(v & 0xFF);
+    oam[r * 8 + 1] = (uint8_t)(v >> 8);
+  };
+  auto copy_row = [&](int dst, int src) {
+    memcpy(oam + dst * 8, oam + src * 8, 8);
+  };
+  if (kind == 2 && row >= 4 && row <= 18) {//read during inc/dec
+    const uint16_t a = word(row - 2, 0), b = word(row - 1, 0), c = word(row, 0),
+                   d = word(row - 1, 2);
+    set_word0(row - 1, (uint16_t)((b & (a | c | d)) | (a & c & d)));
+    copy_row(row, row - 1);//copies to row
+    copy_row(row - 2, row - 1);//and onto the row two b4
+  }
+   const uint16_t a = word(row, 0), b = word(row - 1, 0), c = word(row - 1, 2);
+  if (kind == 0)
+    set_word0(row, (uint16_t)(((a ^ c) & (b ^ c)) ^ c));//write corruption
+  else
+    set_word0(row, (uint16_t)(b | (a & c)));//read corruption (also the second half of "read during inc/dec")
+  memcpy(oam + row * 8 + 2, oam + (row - 1) * 8 + 2, 6);
 }
 
 //========Rendering========
@@ -393,4 +430,5 @@ bool PPU_frame_ready() { return g_ppu.consumeFrameReady(); }
 const uint32_t *PPU_FrameBuffer() { return g_ppu.FrameBuffer(); }
 bool PPU_LCD_ON() { return g_ppu.LCD_ON(); }
 bool PPU_VRAM_accessible() { return g_ppu.VRAM_accessible(); }
-bool PPU_OAM_accessible(){return g_ppu.OAM_accessible();}
+bool PPU_OAM_accessible() { return g_ppu.OAM_accessible(); }
+void PPU_OAM_bug(int kind, uint8_t* oam){ g_ppu.OAM_bug(kind, oam); };
