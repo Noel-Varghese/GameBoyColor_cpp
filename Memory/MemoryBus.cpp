@@ -317,7 +317,8 @@ uint8_t MemoryBus_read(uint16_t address){
 }
 
 const uint8_t* MemoryBus_VRAM(int bank){ return VRAM[bank & 1]; }
-const uint8_t* MemoryBus_OAM(){ return OAM; }
+const uint8_t *MemoryBus_OAM() { return OAM; }
+void MemoryBusOAM_bug(uint8_t kind){PPU_OAM_bug(kind, OAM);};
 const uint8_t* MemoryBus_BG_pallete(){ return BG_pallete; }
 const uint8_t* MemoryBus_OBJECT_pallete(){ return OBJECT_pallete; }
 const std::string& MemoryBus_SerialLog(){ return serial_log; }

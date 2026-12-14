@@ -8,6 +8,7 @@ class TCmdLineParser{
   std::string m_RomFileName;
   int m_logLevel;
   bool m_HelpReq;
+  bool m_ForceDMG;
 
  public:
   TCmdLineParser();
@@ -20,6 +21,7 @@ class TCmdLineParser{
   bool isLogLevelSet() const;
   int getLogLevel() const;
   bool isHelpRequested() const;
+  bool isForceDMG() const;
 };
 
 #endif
