@@ -3,7 +3,7 @@
 
 using namespace std;
 
-TCmdLineParser::TCmdLineParser():m_RomFileName(""), m_logLevel(-1), m_HelpReq(false), m_ForceDMG(false){
+TCmdLineParser::TCmdLineParser():m_RomFileName(""), m_logLevel(-1), m_HelpReq(false), m_ForceDMG(false), m_TestMode(false) , m_MaxSeconds(120){
 }
 void TCmdLineParser::PrintHelpMessage(){
   cout<<"Usage: gbc [options] [rom]" << endl;
@@ -13,7 +13,11 @@ void TCmdLineParser::PrintHelpMessage(){
   cout << "\t -l, --loglevel \t\t Set the desired log level [NONE = 0, ERROR = "
           "1, WARN = 2, INFO = 3, DEBUG = 4] "
        << endl;
-  cout<<"\t -d, --dmg \t\t\t Run as an original Game Boy (DMG), even if the ROM supports Color"<<endl;
+  cout << "\t -d, --dmg \t\t\t Run as an original Game Boy (DMG), even if the "
+          "ROM supports Color"
+       << endl;
+  cout<<"\t -t, --test \t\t\t Headless test mode for Mooneye-style ROMs: no window/sound, no speed limit, exit code 0 = pass, 1 = fail, 2 = timeout, 3 = crash"<<endl;
+  cout<<"\t --max-seconds N \t\t In test mode give up after N emulated seconds (default 120)"<<endl;
   cout<<"A path with no option in front of it is considered as the rom"<<endl;
 }
 
@@ -40,6 +44,18 @@ bool TCmdLineParser::ParseCmdLine(int argc, char** argv){
       SetRomFileName(argv[++i]);
     } else if (arg == "-d" || arg == "--dmg") {
       m_ForceDMG = true;
+    } else if (arg == "-t" || arg == "--test") {
+      m_TestMode = true;
+    }else if (arg == "--max-seconds") {
+      if (i + 1 >= argc) {
+        Log_ERROR(arg + " needs a number of seconds");
+        return false;
+      }
+      m_MaxSeconds = atoi(argv[++i]);
+      if (m_MaxSeconds <= 0) {
+        Log_ERROR("--max-seconds must be a positive number");
+        return false;
+      }
     }
     else if(arg == "-l" || arg == "--loglevel"){
       if(i+1 >= argc){
@@ -86,6 +102,9 @@ int TCmdLineParser::getLogLevel() const { return m_logLevel; }
 bool TCmdLineParser::isForceDMG() const{
   return m_ForceDMG;
 }
+
+bool TCmdLineParser::isTestMode() const{ return m_TestMode; }
+int TCmdLineParser::getMaxSeconds() const { return m_MaxSeconds; }
 
 bool TCmdLineParser::isHelpRequested() const{
   return m_HelpReq;

@@ -16,7 +16,7 @@ static uint8_t ip_lines() {
 
 void Joypad_init() {
   pressed = 0;
-  select_bits = 0x30;
+  select_bits = 0x00;
 }
 
 void Joypad_set(uint8_t pressed_mask) {

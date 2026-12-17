@@ -26,4 +26,7 @@ const uint8_t* MemoryBus_OBJECT_pallete();
 const std::string &MemoryBus_SerialLog();
 
 bool MemoryBus_DoubleSpeed();
+void MemoryBus_DMA_tick(uint8_t clock);
+uint16_t MemoryBus_SerialClockBit();
+void MemoryBus_SerialEdge();
 bool MemoryBus_SpeedSwitch();
