@@ -337,6 +337,9 @@ static void LoadPowerUpState(){
   sweep_negate_used = false;
 }
 
+static bool headless = false;
+void APU_SetHeadless(bool on){ headless = on; }
+
 void APU_init(bool cgb) {
   cgb_mode = cgb;//checks the hardware model
   memset(wave_RAM, 0, sizeof(wave_RAM));
@@ -357,7 +360,10 @@ void APU_init(bool cgb) {
   recompute_mix();
   cap_lft = mix_lft;
   cap_rght = mix_rght;
-
+  if (headless) {
+    stream = nullptr;
+    return;
+  }
   SDL_AudioSpec spec{};//configure SDL audio
   spec.format = SDL_AUDIO_F32;//sample
   spec.channels = 2;
