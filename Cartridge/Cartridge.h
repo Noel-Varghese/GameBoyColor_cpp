@@ -41,6 +41,7 @@ class Cartridge{
   std::vector<uint8_t>ram;
   cartridge_type_info info;
   bool loaded = false;
+  bool SavesDisabled = false;
 
   uint32_t romBanks = 2;//number of 16KiB ROM banks
   uint32_t ramBanks = 0; // Number of 8KiB RAM banks
@@ -50,6 +51,7 @@ class Cartridge{
   uint8_t MBC1_lo = 1;  // MBC1 5-bit bank register
   uint8_t MBC1_hi = 0;  // MBC1 2-bit bank register
   bool MBC1_mode = false; // MBC1 banking mode;
+  bool MBC1_multicart = false; 
   uint8_t RamBank = 0;    // 08-0C selects the clock register
   bool RamEnabled = false;
   bool DirtyRam = false;
@@ -81,7 +83,8 @@ public:
   uint8_t read_ram(uint16_t address) const;
   void write_ram(uint16_t address,uint8_t value);
   void print_info();
-  bool load(const char* path);
+  bool load(const char *path);
+  void DisableSaves(bool on){ SavesDisabled = on;}
   bool is_loaded() const{return loaded;}
   bool is_cgb() const{return loaded && (rom[0x0143] & 0x80);}
   bool is_sgb() const{return loaded && (rom[0x0146] == 0x03 && rom[0x014B] == 0x33);}

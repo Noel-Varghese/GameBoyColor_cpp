@@ -5,6 +5,8 @@
 #include <cstring>
 static const int kLcdOnStartDots = 4;
 static const int kOamBugRowBias = 1;
+static const int kDmgMode3Start = 84;
+static const int kDmgMode3End = 256;
 
 using namespace ppu;
 
@@ -18,12 +20,20 @@ static const uint32_t kDMGShades[4] = {
 
 void PPU::update_LYC() { lycFlag_ = (ly_ == regs_.lyc); }
 
+uint8_t PPU::statMode() const {
+  if (!LCD_ON())
+    return 0;
+  if (!CGB_ && mode_ == PPUMode::OAMSearch && (lcdFirstLine_ || dots_ < 4))
+    return 0;
+  if (!CGB_ && ly_ == kHEIGHT && dots_ < 4)
+    return 0;
+  return (uint8_t)mode_;
+}
+
 void PPU::update_stat_line() { // handles LCD stat interrupts
   const uint8_t s = regs_.stat;
-  bool line = LCD_ON() && ((lycFlag_ && (s & 0x40)) ||
-                           (mode_ == PPUMode::HBlank && (s & 0x08)) ||
-                           (mode_ == PPUMode::VBlank && (s & 0x10)) ||
-                           (mode_ == PPUMode::OAMSearch && (s & 0x20)));
+  const uint8_t m = statMode();
+  bool line = LCD_ON() && ((lycFlag_ && (s & 0x40)) || ((CGB_ ? m == 0 : hBlankIrq_) && (s & 0x08)) || (m == 1 && (s & 0x10)) || (!CGB_ && ly_ == 0 && !lcdFirstLine_ && mode_ == PPUMode::OAMSearch && dots_ < 4 && (s & 0x10)) || (m == 2 && (s & 0x20)) || (!CGB_ && mode_ == PPUMode::OAMSearch && !lcdFirstLine_ && ly_ >= 1 && ly_ < kHEIGHT && (s & 0x20))) ;
   if (line && !statLine)
     MemoryBusRequestInterrupt(1);
   statLine = line;
@@ -65,30 +75,42 @@ void PPU::init(bool CGB) {
 // timing / state
 int PPU::PhaseBound() const {
   if (ly_ >= kHEIGHT)
-    return kDotsPerLine;
+    return (!CGB_ && dots_ < 4) ? 4 : kDotsPerLine;
   switch (mode_) {
   case PPUMode::OAMSearch:
-    return kOAMSearchDots;
+    if (CGB_)
+      return kOAMSearchDots;
+    return (!lcdFirstLine_ && dots_ < 4) ? 4 : kDmgMode3Start;
   case PPUMode::Drawing:
-    return kDrawingEndDot;
-  default:return kDotsPerLine;
+    if (!CGB_ && !hBlankIrq_ && hBlankIrqDot_ < mode3End_)
+      return hBlankIrqDot_;
+    return mode3End_;
+  default:
+    if (!CGB_ && mode_ == PPUMode::HBlank && !hBlankIrq_ &&
+        hBlankIrqDot_ > dots_)
+      return hBlankIrqDot_;
+    return kDotsPerLine;
   }
 }
 
 void PPU::EOL() {
   dots_ = 0;
   lcdFirstLine_ = false;
+  hBlankIrq_ = false;
   ly_++;
   if (ly_ == kTotalLines) {
     ly_ = 0;
     windowLine_ = 0;
   }
-  update_LYC();
+  if (CGB_)
+    update_LYC();
+  else
+    lycFlag_ = false;
   if (ly_ < kHEIGHT) {
     mode_ = PPUMode::OAMSearch;//visible display
   } else {
     mode_ = PPUMode::VBlank;
-    if (ly_ == kHEIGHT) {
+    if (ly_ == kHEIGHT && CGB_) {
       MemoryBusRequestInterrupt(0);
       FrameReady_ = true;//tells the display frame is ready
     }
@@ -98,17 +120,49 @@ void PPU::EOL() {
 
 void PPU::advancePhase() {//moves PPU from one operating mode to another
   if (ly_ >= kHEIGHT) {//enters into vBlank after all the 144 scanlines are completed
-    EOL();
+    if (!CGB_ && dots_ == 4) {
+      update_LYC();
+      update_stat_line();
+      if (ly_ == kHEIGHT) {
+        MemoryBusRequestInterrupt(0);
+        FrameReady_ = true;
+        if (!statLine && (regs_.stat & 0x20))
+          MemoryBusRequestInterrupt(1);
+      }
+    } else {
+      EOL();
+    }
   } else if (mode_ == PPUMode::OAMSearch) {
+    if (!CGB_ && !lcdFirstLine_ && dots_ == 4) {
+      update_LYC();
+      update_stat_line();
+      return;
+    }
     mode_ = PPUMode::Drawing;
+    mode3End_ =
+        CGB_ ? kDrawingEndDot
+             : (uint16_t)(kDmgMode3End - 3 + (regs_.scx & 7) + spritePenalty());
+    hBlankIrqDot_ = (uint16_t)(((mode3End_ + 6) & ~3) - 4);
     update_stat_line();
   } else if (mode_ == PPUMode::Drawing) {
+    if (!CGB_ && !hBlankIrq_ && dots_ < mode3End_) {
+      hBlankIrq_ = true;
+      update_stat_line();
+      return;
+    }
     renderScanLine();
     mode_ = PPUMode::HBlank;
+    if (!CGB_ && !hBlankIrq_ && hBlankIrqDot_ <= dots_)
+      hBlankIrq_ = true;
     update_stat_line();
-    if (CGB_)
-      MemoryBus_hdma_hblank();
+    if(CGB_)MemoryBus_hdma_hblank();
   } else {
+    if (!CGB_ && !hBlankIrq_ && dots_ == hBlankIrqDot_ &&
+        dots_ < kDotsPerLine) {
+      hBlankIrq_ = true;
+      update_stat_line();
+      return;
+    }
     EOL();
   }
 }
@@ -128,23 +182,53 @@ void PPU::tick(uint32_t dots) {
 void PPU::LCDturn_OFF() {
   ly_ = 0;
   dots_ = 0;
+  hBlankIrq_ = false;
   lcdFirstLine_ = false;
   mode_ = PPUMode::HBlank;
   windowLine_ = 0;
-  lycFlag_ = false;
-  statLine = false;
+  statLine = lycFlag_ && (regs_.stat & 0x40);
   frame_.fill(0xFFFFFFFF);  
 }
 
 void PPU::LCDturn_ON() {
+  hBlankIrq_ = false;
   ly_ = 0;
   dots_ = kLcdOnStartDots;
   lcdFirstLine_ = true;
   mode_ = PPUMode::OAMSearch;
   windowLine_ = 0;
-  update_LYC();
-  statLine = false;
+  update_LYC(); 
   update_stat_line();
+}
+
+int PPU::spritePenalty() const {
+  if (!(regs_.lcdc & 0x02))
+    return 0;
+  const uint8_t *oam = MemoryBus_OAM();
+  const int height = (regs_.lcdc & 0x04) ? 16 : 8;
+  int xs[10];
+  int n = 0;
+  for (int i = 0; i < 40 && n < 10; i++) {
+    const int top = (int)oam[i * 4] - 16;
+    if ((int)ly_ >= top && (int)ly_ < top + height)
+      xs[n++] = oam[i * 4 + 1];
+  }
+  for (int a = 1; a < n; a++)
+    for (int b = a; b > 0 && xs[b - 1] > xs[b]; b--)
+      std::swap(xs[b], xs[b - 1]);
+  int penalty = 0;
+  int lastTile = -1;
+  for (int i = 0; i < n; i++) {
+    if (xs[i] >= 168)
+      continue;
+    const int pos = xs[i] + regs_.scx;
+    if ((pos >> 3) != lastTile) {
+      penalty += std::max(0, 5 - (pos & 7));
+      lastTile = pos >> 3;
+    }
+    penalty += 6;
+  }
+  return penalty;
 }
 
 bool PPU::consumeFrameReady() {
@@ -368,7 +452,7 @@ uint8_t PPU::read(uint16_t addr) const {//control and read
   case 0xFF40: return regs_.lcdc;
   case 0xFF41:
     return (uint8_t)(0x80 | (regs_.stat & 0x78) |
-                     (LCD_ON() ? ((lycFlag_ ? 0x04 : 0) | (uint8_t)mode_) : 0));
+                     (LCD_ON() ? ((lycFlag_ ? 0x04 : 0) | statMode()) : (lycFlag_ ? 0x04 : 0)));
   case 0xFF42: return regs_.scy;
   case 0xFF43: return regs_.scx;
   case 0xFF44: return LCD_ON() ? ly_ : 0;
@@ -431,4 +515,6 @@ const uint32_t *PPU_FrameBuffer() { return g_ppu.FrameBuffer(); }
 bool PPU_LCD_ON() { return g_ppu.LCD_ON(); }
 bool PPU_VRAM_accessible() { return g_ppu.VRAM_accessible(); }
 bool PPU_OAM_accessible() { return g_ppu.OAM_accessible(); }
+bool PPU_VRAM_writable() { return g_ppu.VRAM_writable(); }
+bool PPU_OAM_writable() { return g_ppu.OAM_writable(); }
 void PPU_OAM_bug(int kind, uint8_t* oam){ g_ppu.OAM_bug(kind, oam); };

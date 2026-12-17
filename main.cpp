@@ -7,5 +7,5 @@ int main(int argc, char** argv){
 
   coreRun();
   coreShutdown();
-  return 0;
+  return coreExitCode();
 }

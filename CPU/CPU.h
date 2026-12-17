@@ -52,6 +52,7 @@ enum class GBModel{AUTO, DMG, SGB, SGB2, CGB};//helps detect model from the Cart
 void CPU_set_model(GBModel m);//calls this b4 CPU reset
 void CPU_init(Cartridge* c);//tells the cpu which cart to use
 void CPU_reset();
+void CPU_set_test_mode(bool on);
 bool CPU_step();
 
 //registers

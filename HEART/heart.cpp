@@ -14,6 +14,7 @@
 #include <SDL3/SDL_pixels.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_surface.h>
+#include <cstdio>
 #include <chrono>//provides tools for handling time, including durations (time intervals), time points (specific moments), and clocks (sources of time), which are used for measuring execution time, creating delays, and scheduling events
 #include <thread>//provide multithreading
 #include <string>
@@ -39,6 +40,10 @@ static SDL_Window* window = nullptr;
 static SDL_Renderer *renderer = nullptr;
 static SDL_Texture* texture = nullptr;
 static bool quit_req = false;
+static bool test_mode = false;
+static bool test_done = false;
+static int exit_code = 0;
+static uint64_t test_timeout_dots = 0;
 static uint32_t frame_cycle = 0;
 static uint64_t total_dots = 0;//ever dot emulated so far
 static uint64_t paced_dot = 0;//dots the pacing code
@@ -53,6 +58,15 @@ int coreInit(int argc, char** argv){
   if(parser.isLogLevelSet()){
     TLogger::getInstance()->setLogLevel(static_cast<ELogLevel>(parser.getLogLevel()));
   }
+  test_mode = parser.isTestMode();
+  if (test_mode) {
+    CPU_set_test_mode(true);
+    cart.DisableSaves(true);
+    APU_SetHeadless(true);
+    test_timeout_dots = (uint64_t)parser.getMaxSeconds() * 4194304ULL;
+    if (!parser.isLogLevelSet())
+      TLogger::getInstance()->setLogLevel(ELogLevel::ERROR);
+  }
   if(!parser.isRomFileSet()){
     Log_ERROR("NO ROM GIVEN, RUN: ./gbc -r <game>.gbc");
     return CORE_FAIL;
@@ -62,7 +76,8 @@ int coreInit(int argc, char** argv){
   cart.print_info();
 
   //SDL window
-  if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)){
+  if (!test_mode) {
+    if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)){
     Log_ERROR(std::string("SDL_Init failed!! : ")+SDL_GetError());
     return CORE_FAIL;
   }
@@ -91,6 +106,7 @@ int coreInit(int argc, char** argv){
   }
   SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
   
+  }
   //Memory Bus
   bool cgb = cart.is_cgb();
   if (parser.isForceDMG()) {//needed for Blargg's test for OAM_bug
@@ -115,8 +131,18 @@ void coreRun(){
   paced_dot = 0;
   frame_deadline = std::chrono::steady_clock::now();
   while(!quit_req){
-    if (!CPU_step())
-      break; // unknown_opcode == stop
+    if (!CPU_step()) {
+      if (test_mode && !test_done) {
+	printf("RESULT CRASH unknown opcode\n");
+        exit_code = 3;
+      }
+      break;
+    }
+    if (test_mode && total_dots >= test_timeout_dots) {
+      printf("RESULT TIMEOUT\n");
+      exit_code = 2;
+      break;
+    }
     bool vblank = PPU_frame_ready();
     if(vblank || frame_cycle >= CYCLES_PER_FRAME){
       frame_cycle = 0;//keep the leftover cycles
@@ -137,7 +163,16 @@ void coreShutdown() {
   SDL_Quit();
 }
 
-void coreOnFrame(){
+void coreTestFinished(int code) {
+  exit_code = code;
+  test_done = true;
+  quit_req = true;
+}
+
+int coreExitCode(){ return exit_code; }
+
+void coreOnFrame() {
+  if(test_mode)return;
   SDL_Event e;
   while(SDL_PollEvent(&e)){
     if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
@@ -178,6 +213,7 @@ void coreOnFrame(){
 
 void core_advance_cpu_clock(uint8_t clocks){
   TimerTick(clocks);
+  MemoryBus_DMA_tick(clocks);
   uint8_t dots = MemoryBus_DoubleSpeed() ? (uint8_t)(clocks >> 1) : clocks;
   frame_cycle += dots;
   total_dots += dots;

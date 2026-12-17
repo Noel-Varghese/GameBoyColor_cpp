@@ -58,17 +58,35 @@ Mode	Name	Purpose
     const uint32_t *FrameBuffer() const { return frame_.data(); }
     bool LCD_ON() const { return (regs_.lcdc & 0x80) != 0; }
     bool VRAM_accessible() const {
-      return !LCD_ON() || mode_ != PPUMode::Drawing;
+      if (!LCD_ON() || mode_ == PPUMode::HBlank || mode_ == PPUMode::VBlank)
+        return true;
+      if (mode_ == PPUMode::Drawing)
+        return false;
+      return CGB_ || lcdFirstLine_ || dots_ < 80 ;
     }
     bool OAM_accessible() const {
-      return !LCD_ON() || mode_ == PPUMode::HBlank || mode_ == PPUMode::VBlank;
+      if (!LCD_ON() || mode_ == PPUMode::HBlank || mode_ == PPUMode::VBlank)
+        return true;
+      return !CGB_ && lcdFirstLine_ && mode_ == PPUMode::OAMSearch;
     }
+    bool VRAM_writable() const {
+      return !LCD_ON() || mode_ != PPUMode::Drawing;
+    }
+    bool OAM_writable() const {
+      if (!LCD_ON() || mode_ == PPUMode::HBlank || mode_ == PPUMode::VBlank)
+        return true;
+      if (mode_ == PPUMode::Drawing)
+        return false;
+      return !CGB_ && (lcdFirstLine_ || dots_ < 4 || dots_ >= 80);
+    }
+    uint8_t statMode() const;
     void OAM_bug(int kind, uint8_t *oam);
 
   private:
     // timing and stats
     int PhaseBound() const; // dot at which current phase ends
     void advancePhase();
+    int spritePenalty() const;
     void EOL();
     void LCDturn_OFF();
     void LCDturn_ON();
@@ -99,6 +117,9 @@ Mode	Name	Purpose
     uint8_t windowLine_ = 0;//window line counter
     bool FrameReady_ = false; // a compelete frame is ready for presentation
     bool lcdFirstLine_ = false;
+    uint16_t hBlankIrqDot_ = 0;
+    bool hBlankIrq_ = false;
+    uint16_t mode3End_ = 252;
 
     std::array<uint32_t, ppu::kWIDTH * ppu::kHEIGHT> frame_{};
 
@@ -123,5 +144,7 @@ bool PPU_frame_ready();
 const uint32_t *PPU_FrameBuffer();
 bool PPU_LCD_ON();
 bool PPU_VRAM_accessible();
-bool PPU_OAM_accessible();//dedicated 160 byte memory region
+bool PPU_OAM_accessible(); // dedicated 160 byte memory region
+bool PPU_VRAM_writable();
+bool PPU_OAM_writable();
 void PPU_OAM_bug(int kind, uint8_t* oam);

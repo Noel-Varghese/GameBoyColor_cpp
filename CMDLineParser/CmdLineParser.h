@@ -9,6 +9,8 @@ class TCmdLineParser{
   int m_logLevel;
   bool m_HelpReq;
   bool m_ForceDMG;
+  bool m_TestMode;
+  int m_MaxSeconds;
 
  public:
   TCmdLineParser();
@@ -22,6 +24,8 @@ class TCmdLineParser{
   int getLogLevel() const;
   bool isHelpRequested() const;
   bool isForceDMG() const;
+  bool isTestMode() const;
+  int getMaxSeconds() const;
 };
 
 #endif
