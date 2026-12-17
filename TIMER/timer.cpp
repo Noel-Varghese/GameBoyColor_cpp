@@ -13,12 +13,14 @@ DMG,        SGB2,        CGB in
                        normal-speed
                         mode	 SGB1	 CGB in
                                         double-speed
-					 mode
+                                         mode
 00	256 M-cycles	4096	~4194	8192
 01	4 M-cycles	262144	~268400	524288
 10	16 M-cycles	65536	~67110	131072
 11	64 M-cycles	16384	~16780	32768
  */
+static const uint16_t kTacWriteBias = 8;
+static const uint16_t kSerialPhase = 4;
 static uint8_t reload_CountDown = 0;
 static bool reloadedThisTick = false;
 
@@ -34,7 +36,7 @@ static void incrementTIMA() {
 }
 
 void Timer_init() {
-  div_counter = 0xABCC;
+  div_counter = 0xABC8;
   TIMA = 0;
   TMA = 0;
   TAC = 0;
@@ -47,6 +49,7 @@ static inline uint16_t apu_div_bit(){return MemoryBus_DoubleSpeed() ? 0x2000: 0x
 void TimerTick(uint8_t cycles) {
   reloadedThisTick = false;
   const uint16_t apu_bit = apu_div_bit();
+  const uint16_t ser_bit = MemoryBus_SerialClockBit();
   for (uint8_t i = 0; i < cycles; i++) {
     if (reload_CountDown && --reload_CountDown == 0) {
       TIMA = TMA;
@@ -59,7 +62,11 @@ void TimerTick(uint8_t cycles) {
     bool after = TimerSignal(div_counter, TAC);
     if (before && !after)
       incrementTIMA();
-    if((oldCounter & apu_bit) && !(div_counter & apu_bit)) APU_div_event();
+    if ((oldCounter & apu_bit) && !(div_counter & apu_bit))
+      APU_div_event();
+    if (ser_bit && (uint16_t)(oldCounter + kSerialPhase) & ser_bit &&
+        !((uint16_t)(div_counter + kSerialPhase) & ser_bit))
+      MemoryBus_SerialEdge();
   }
 }
 
@@ -83,6 +90,11 @@ void Timer_write(uint16_t add, uint8_t val) {
       incrementTIMA();
     if (div_counter & apu_div_bit())
       APU_div_event();
+    {
+      const uint16_t sb = MemoryBus_SerialClockBit();
+      if (sb && ((uint16_t)(div_counter + kSerialPhase) & sb))
+        MemoryBus_SerialEdge();
+    }
     div_counter = 0;
     break;
   case 0xFF05:
@@ -98,8 +110,9 @@ void Timer_write(uint16_t add, uint8_t val) {
     break;
   default:{
     uint8_t newTAC = val & 0x07;
-    bool b4 = TimerSignal(div_counter, TAC);
-    bool After = TimerSignal(div_counter, newTAC);
+    const uint16_t dc = (uint16_t)(div_counter + kTacWriteBias);
+    bool b4 = TimerSignal(dc, TAC);
+    bool After = TimerSignal(dc, newTAC);
     TAC = newTAC;
     if (b4 && !After)
       incrementTIMA();

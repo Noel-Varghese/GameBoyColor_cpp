@@ -5,6 +5,7 @@
 #include "../APU/APU.h"
 #include "../TIMER/timer.h"
 #include "MemoryBus.h"
+#include <cstdint>
 #include <cstring>
 #include <string>
 
@@ -55,6 +56,16 @@ static uint8_t OBJECT_pallete[64];//for sprites and objects
 static int VRAM_BANK = 0;//stores which bank is currently selected
 static int WRAM_BANK = 1;//stores which bank is currently selected
 
+static const int kDmaStartDelay = 2;
+static bool DMA_running = false;
+static int DMA_pos = 0;
+static uint16_t DMA_src = 0;
+static int DMA_startup = 0;
+static uint8_t DMA_pending = 0;
+static int DMA_clk_acc = 0;
+static bool serial_active = false;
+static int serial_bits = 0;
+
 //h-blank direct memory access
 static uint16_t hdma_source = 0;//stores where the data should be copied FROM
 static uint16_t hdma_destination = 0;//stores where the data should be copied TO
@@ -102,6 +113,12 @@ void MemoryBus_init(Cartridge* c, bool CGB){
   hdma_destination = 0;
   hdma_remains = 0;
   hdma_IsActive = false;
+  DMA_running = false;
+  DMA_pos = 0;
+  DMA_startup = 0;
+  DMA_clk_acc = 0;
+  serial_active = false;
+  serial_bits = 0;
   serial_log.clear();
   serial_line.clear();
   //initializer
@@ -118,11 +135,19 @@ void MemoryBusRequestInterrupt(uint8_t bit){
   IO[0x0f] |= (uint8_t)(1u << (bit & 0x07));
 }
 
-void MemoryBus_set_ly(uint8_t ly) {
-  IO[0x44] = ly;
+void MemoryBus_set_ly(uint8_t ly) { IO[0x44] = ly; }
+
+static bool IO_unused(uint16_t a) {
+  if (a == 0xFF03 || (a >= 0xFF08 && a <= 0xFF0E) || a == 0xFF4E)
+    return true;
+  if (!CGB_mode)
+    return a >= 0xFF4C && a != 0xFF50;
+  return (a >= 0xFF57 && a <= 0xFF67) || (a >= 0xFF6D && a <= 0xFF6F) || a == 0xFF71 || (a >= 0xFF78 && a <= 0xFF7F);
 }
 
 static uint8_t IO_read(uint16_t addr) {
+  if (IO_unused(addr))
+    return 0xFF;
   if ((addr >= 0xFF10 && addr <= 0xFF3F) ||
       (CGB_mode && (addr == 0xFF76 || addr == 0xFF77)))
     return APU_read(addr); // reads and manages the audio
@@ -132,7 +157,9 @@ static uint8_t IO_read(uint16_t addr) {
   case 0xFF02:
     return (uint8_t)(IO[0x02] | (CGB_mode ? 0x7C : 0x7E));
   case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return Timer_read(addr);//TIMA/TMA/DIV/TAC live in timer
-  case 0xFF0F: return (uint8_t)(0xE0 | IO[0x0F]);
+  case 0xFF0F:
+    return (uint8_t)(0xE0 | IO[0x0F]);
+  case 0xFF50:return 0xFF;
   case 0xFF41: return (uint8_t)(0x80 | IO[0x41]);
   }
   if(!CGB_mode){
@@ -159,9 +186,54 @@ static uint8_t IO_read(uint16_t addr) {
   A Game Boy has 160 bytes of OAM
  */
 static void OAM_dma(uint8_t high){//DMA::Direct memory access....this stores sprite information
-  uint16_t source = (uint16_t)(high << 8);
-  for(int i=0; i<0xA0;i++) OAM[i] = MemoryBus_read((uint16_t)(source + i));
+  DMA_pending = high;
+  DMA_startup = kDmaStartDelay;
 }
+
+static uint8_t DMA_read(uint16_t a) {
+  switch (a >> 12) {
+  case 0x0:
+  case 0x1:
+  case 0x2:
+  case 0x3:
+  case 0x4:
+  case 0x5:
+  case 0x6:
+  case 0x7:
+    return cart ? cart->read(a) : 0xFF;
+  case 0x8:
+  case 0x9:
+    return VRAM[VRAM_BANK][a & 0x1FFF];
+  case 0xA:
+  case 0xB:
+    return cart ? cart->read_ram(a) : 0xFF;
+  case 0xC:
+    return WRAM[0][a & 0x0FFF];
+  default: return WRAM[WRAM_BANK][a & 0x0FFF];
+  }
+}
+
+void MemoryBus_DMA_tick(uint8_t clock) {
+  DMA_clk_acc += clock;
+  while (DMA_clk_acc >= 4) {
+    DMA_clk_acc -= 4;
+    if (DMA_running && DMA_pos >= 0xA0)
+      DMA_running = false;
+    if (DMA_startup > 0 && --DMA_startup == 0){
+      uint8_t page = DMA_pending;
+      if (page >= 0xE0)
+        page = (uint8_t)(page - 0x20);
+      DMA_src = (uint16_t)(page << 8);
+      DMA_pos = 0;
+      DMA_running = true;
+    }
+    if (DMA_running) {
+      OAM[DMA_pos] = DMA_read((uint16_t)(DMA_src + DMA_pos));
+      DMA_pos++;
+    }
+  }
+}
+
 //another DMA mechanism
 static void hdma_CopyBlock(){//copies data into VRAM in 16_byte blocks
   for(int i=0; i< 16; i++){
@@ -184,18 +256,40 @@ void MemoryBus_hdma_hblank(){//transfers data into VRAM
   if(hdma_remains == 0) hdma_IsActive = false;
 }
 
-static void serial_transfer(){//captures serial output
-  char c = (char)IO[0x01];
+static uint8_t SerialSent = 0;
+
+uint16_t MemoryBus_SerialClockBit() {
+  if (!serial_active)
+    return 0;
+  return (CGB_mode && (IO[0x02] & 0x02)) ? 0x0008 : 0x0100;
+}
+
+static void serial_finish() {
+  char c = (char)SerialSent;
   serial_log += c;
-  if(c == '\n'){
+  if (c == '\n') {
     Log_INFO("serial: " + serial_line);
-    serial_line.clear();//clears the current line
-  }else{
+    serial_line.clear();
+  } else {
     serial_line += c;
   }
-  IO[0x01] = 0xFF;//resets the SB register
+  IO[0x01] = 0xFF;
   IO[0x02] = (uint8_t)(IO[0x02] & ~0x80);
+  serial_active = false;
   MemoryBusRequestInterrupt(3);
+}
+
+void MemoryBus_SerialEdge() {
+  if (!serial_active)
+    return;
+  IO[0x01] = (uint8_t)((IO[0x01] << 1) | 1);
+  if(++serial_bits >= 8)serial_finish();
+}
+
+static void serial_strt() {
+  serial_active = true;
+  serial_bits = 0;
+  SerialSent = IO[0x01];
 }
 
 static void IO_write(uint16_t addr, uint8_t val) {
@@ -214,7 +308,7 @@ static void IO_write(uint16_t addr, uint8_t val) {
     return;
   case 0xFF02://serial control register
     IO[0x02] = val;
-    if((val & 0x81) == 0x81) serial_transfer();
+    if((val & 0x81) == 0x81) serial_strt();
     return;
   case 0xFF04:case 0xFF05:case 0xFF06: case 0xFF07://divider register
     Timer_write(addr, val);
@@ -309,7 +403,7 @@ uint8_t MemoryBus_read(uint16_t address){
   case 0xE: return WRAM[0][address & 0x0FFF];
   }
   if(address < 0xFE00) return WRAM[WRAM_BANK][address & 0x0FFF];
-  if(address < 0xFEA0) return PPU_OAM_accessible() ? OAM[address - 0xFE00] : 0xFF;
+  if(address < 0xFEA0) return (PPU_OAM_accessible() && !DMA_running) ? OAM[address - 0xFE00] : 0xFF;
   if(address < 0xFF00) return 0xFF;
   if(address < 0xFF80) return IO_read(address);
   if(address < 0xFFFF) return HRAM[address - 0xFF80];
@@ -329,7 +423,7 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
     return;
   }
   switch(addr >> 12){
-  case 0x8: case 0x9: if(PPU_VRAM_accessible())VRAM[VRAM_BANK][addr & 0x1FFF] = val; return;
+  case 0x8: case 0x9: if(PPU_VRAM_writable())VRAM[VRAM_BANK][addr & 0x1FFF] = val; return;
   case 0xA: case 0xB: if(cart) cart->write_ram(addr, val); return;
   case 0xC: WRAM[0][addr & 0x0FFF] = val; return;
   case 0xD: WRAM[WRAM_BANK][addr & 0x0FFF] = val; return;
@@ -340,7 +434,7 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
     return;
   }
   if(addr < 0xFEA0){
-    if(PPU_OAM_accessible())OAM[addr - 0xFE00] = val;
+    if(PPU_OAM_writable() && !DMA_running)OAM[addr - 0xFE00] = val;
     return;
   }
   if(addr < 0xFF00) return;

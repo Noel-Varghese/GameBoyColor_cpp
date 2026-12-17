@@ -12,4 +12,6 @@ int coreInit(int argc, char** argv);//parse args, loads ROM, open window and set
 void coreRun();//main loop
 void coreShutdown();//releases or shutsdown everything safely
 void core_advance_cpu_clock(uint8_t clocks);//CPU call for memory access
+void coreTestFinished(int code);
+int coreExitCode();
 void coreOnFrame();//once per frame, it manages all the events, drawing, speed limiting

@@ -150,6 +150,19 @@ bool Cartridge::load(const char* path){
   MBC1_lo = 1;
   MBC1_hi = 0;
   MBC1_mode = false;
+  MBC1_multicart = false;
+  if (info.type == MBC1 && rom.size() == 0x100000) {
+    int logo = 0;
+    for (size_t b : {0x10u, 0x20u, 0x30u}) {
+      size_t off = b * 0x4000 + 0x104;
+      if (std::equal(rom.begin() + 0x104, rom.begin() + 0x134,
+                     rom.begin() + off))
+        logo++;
+    }
+    MBC1_multicart = logo >= 2;
+    if (MBC1_multicart)
+      Log_INFO("MBC1 multicart (MBC1M) detected");
+  }
   RamBank = 0;
   RamEnabled = false;
   DirtyRam = false;
@@ -166,7 +179,7 @@ bool Cartridge::load(const char* path){
   loaded = true;
   Log_INFO("ROM loaded: " + std::string(path) + " ( " +
            std::to_string((long long)size) + " bytes )");
-  if (info.has_battery && (!ram.empty() || info.has_timer))
+  if (!SavesDisabled && info.has_battery && (!ram.empty() || info.has_timer))
     load_sav();
   return true;
 }
@@ -272,11 +285,11 @@ uint8_t Cartridge::read(uint16_t address) const{
   uint32_t bank;
   if (address < 0x4000) {
     bank = 0;
-    if(info.type == MBC1 && MBC1_mode) bank = ((uint32_t)MBC1_hi << 5) & RomBankMask;
+    if(info.type == MBC1 && MBC1_mode) bank = ((uint32_t)MBC1_hi << (MBC1_multicart ? 4 : 5)) & RomBankMask;
   } else {
     switch (info.type) {
     case MBC1:
-      bank = (((uint32_t)MBC1_hi << 5) | MBC1_lo) & RomBankMask;
+      bank = (((uint32_t)MBC1_hi << (MBC1_multicart ? 4 : 5)) | (MBC1_multicart ? (MBC1_lo & 0x0Fu) : MBC1_lo)) & RomBankMask;
       break;
     case MBC2:
     case MBC3:
@@ -443,7 +456,7 @@ void Cartridge::load_sav() {
 }
 
 bool Cartridge::sav_ram() {
-  if (!loaded || !info.has_battery || (ram.empty() && !info.has_timer))
+  if (SavesDisabled || !loaded || !info.has_battery || (ram.empty() && !info.has_timer))
     return true;
   std::string temp = save_path + ".tmp";
   bool ok;
@@ -483,7 +496,7 @@ bool Cartridge::sav_ram() {
 }
 
 Cartridge::~Cartridge() {
-  if (loaded && info.has_battery && (DirtyRam || info.has_timer)) {
+  if (!SavesDisabled && loaded && info.has_battery && (DirtyRam || info.has_timer)) {
     if (!sav_ram())
       std::fprintf(stderr, "could not write the save file %s\n", save_path.c_str()); 
   }

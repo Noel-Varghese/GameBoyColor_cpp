@@ -120,7 +120,7 @@ static uint8_t pendingInterrupts() { // determines which interrupts are currentl
   return MemoryBus_read(0xFFFF) & MemoryBus_read(0xFF0F) & 0x1F;
 }
 
-static void ServiceInterrupts(uint8_t pending) {//services one interrupt
+static void ServiceInterrupts([[maybe_unused]]uint8_t pending) {//services one interrupt
   uint8_t bits = 0;
   /*
     Gameboy interuupt priority
@@ -130,14 +130,20 @@ static void ServiceInterrupts(uint8_t pending) {//services one interrupt
    4. Serial
    5. Joypad
    */
-  while (!(pending & (1 << bits)))//finds the highest priority set bit
-    bits++;
-  MemoryBus_write(0xFF0F, (uint8_t)(MemoryBus_read(0xFF0F) & ~(1 << bits)));
   ime = false;
   core_advance_cpu_clock(8);
-  push16(registers.PC);//so that CPU can remember what it was doing after the interupt
+  mem_write(--registers.SP, (uint8_t)(registers.PC >> 8));
+  const uint8_t now_pending = pendingInterrupts();
+  mem_write(--registers.SP, (uint8_t)(registers.PC & 0xFF));
   core_advance_cpu_clock(4);
-  registers.PC = (uint16_t)(0x40 + 8 * bits);//jump to interupt handler
+  if (now_pending) {
+    while (!(now_pending & (1 << bits)))
+      bits++;
+    MemoryBus_write(0xFF0F, (uint8_t)(MemoryBus_read(0xFF0F) & ~(1 << bits)));
+    registers.PC = (uint16_t)(0x40 + 8 * bits);
+  } else {
+    registers.PC = 0x0000;
+  }
 }
 
 bool CPU_step() {
@@ -303,8 +309,24 @@ void cpu_DEC_SP() {
 void cpu_INC_A() {INC8(dest_r8());} //0x3C
 void cpu_DEC_A() {DEC8(dest_r8());} //0x3D
 void cpu_LD_A_n() {set_r8(dest_r8(), fetch8());} //0x3E
-void cpu_CCF() {setFlagz(flag_z(), false, false, !flag_c());} //0x3F
-void cpu_LD_B_B() {set_r8(dest_r8(), src_r8());} //0x40
+void cpu_CCF() {
+  setFlagz(flag_z(), false, false, !flag_c());
+} // 0x3F
+static bool test_mode = false;
+void CPU_set_test_mode(bool on) { test_mode = on; }
+void cpu_LD_B_B() {
+  set_r8(dest_r8(), src_r8());
+  if (test_mode) {
+    const bool pass = registers.B == 3 && registers.C == 5 &&
+                      registers.D == 8 && registers.E == 13 &&
+                      registers.H == 21 && registers.L == 34;
+    printf("RESULT %s B=%02X C=%02X D=%02X E=%02X H=%02X L=%02X\n",
+           pass ? "PASS" : "FAIL", registers.B, registers.C, registers.D,
+           registers.E, registers.H, registers.L);
+    fflush(stdout);
+    coreTestFinished(pass ? 0:1);
+  }
+} //0x40
 void cpu_LD_B_C() {set_r8(dest_r8(), src_r8());} //0x41
 void cpu_LD_B_D() {set_r8(dest_r8(), src_r8());} //0x42
 void cpu_LD_B_E() {set_r8(dest_r8(), src_r8());} //0x43
@@ -529,7 +551,7 @@ void cpu_LD_A_nn() {
   registers.A = mem_read(fetch16());
 } //0xFA
 void cpu_EI() {
-  ime_delay = 2;
+  if (!ime_delay) ime_delay = 2;
 } //0xFB
 void cpu_CP_A_n() {
   ALU_SUB(fetch8(), false, false);
