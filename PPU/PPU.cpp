@@ -7,6 +7,15 @@ static const int kLcdOnStartDots = 4;
 static const int kOamBugRowBias = 1;
 static const int kDmgMode3Start = 84;
 static const int kDmgMode3End = 256;
+static const int kPipeLead = -2;
+static const int kPaletteGlitchDots = 1;
+static const int kPipePushWhenLeft = 1;
+static const int kPipeFirstPopDelay = 0;
+static const int kPipeReadTile = 0;
+static const int kPipeReadLo = 2;
+static const int kPipeReadHi = 3;
+static const int kPipePushAt = (kPipeReadHi + 1 > 6) ? kPipeReadHi + 1 : 6;
+static const int kLcdcOutDelay = 2;
 
 using namespace ppu;
 
@@ -97,6 +106,8 @@ void PPU::EOL() {
   dots_ = 0;
   lcdFirstLine_ = false;
   hBlankIrq_ = false;
+  if (!CGB_ && ly_ < kHEIGHT && mode_ != PPUMode::OAMSearch)
+    pipeFinish();
   ly_++;
   if (ly_ == kTotalLines) {
     ly_ = 0;
@@ -139,6 +150,8 @@ void PPU::advancePhase() {//moves PPU from one operating mode to another
       return;
     }
     mode_ = PPUMode::Drawing;
+    if (!CGB_)
+      pipeStrt();
     mode3End_ =
         CGB_ ? kDrawingEndDot
              : (uint16_t)(kDmgMode3End - 3 + (regs_.scx & 7) + spritePenalty());
@@ -173,6 +186,9 @@ void PPU::tick(uint32_t dots) {
   while (dots > 0) {
     const uint32_t bound = (uint32_t)PhaseBound();
     uint32_t step = std::min<uint32_t>(bound - dots_, dots);
+    if (!CGB_ && (mode_ == PPUMode::Drawing ||
+                  (mode_ == PPUMode::HBlank && ly_ < kHEIGHT)))
+      pipeRun((int)step);
     dots_ = (uint16_t)(dots_ + step);
     dots -= step;
     if(dots_ == bound)advancePhase();
@@ -229,6 +245,203 @@ int PPU::spritePenalty() const {
     penalty += 6;
   }
   return penalty;
+}
+
+void PPU::pipeStrt() {
+  DmgPipe &p = pipe_;
+  p = DmgPipe();
+  VRAM_[0] = MemoryBus_VRAM(0);
+  OAM_ = MemoryBus_OAM();
+  std::memset(sprCol_, 0, sizeof(sprCol_));
+  lcdcOut_ = lcdcOutNew_ = regs_.lcdc;
+  lcdcOutDelay_ = 0;
+  p.discard = regs_.scx & 7;
+  p.wyOk = ly_ >= regs_.wy;
+  const int height = (regs_.lcdc & 0x04) ? 16 : 8;
+  for (int i = 0; i < 40 && p.nSpr < 10; i++) {
+    const int top = (int)OAM_[i * 4] - 16;
+    if ((int)ly_ >= top && (int)ly_ < top + height) {
+      p.sprX[p.nSpr] = OAM_[i * 4 + 1];
+      p.sprIdx[p.nSpr] = i;
+      p.nSpr++;
+    }
+  }
+  for (int a = 1; a < p.nSpr; a++){
+    for (int b = a; b > 0 && p.sprX[b - 1] > p.sprX[b]; b--) {
+      std::swap(p.sprX[b], p.sprX[b - 1]);
+      std::swap(p.sprIdx[b], p.sprIdx[b - 1]);
+    }
+  }
+  if (kPipeLead >= 0)
+    pipeRun(kPipeLead);
+  else
+    p.stall = -kPipeLead;
+}
+
+void PPU::pipeRun(int dots) {
+  for (int i = 0; i < dots; i++)
+    pipeDot();
+}
+
+void PPU::pipeDot() {
+  DmgPipe &p = pipe_;
+  struct GlitchTick {
+    int *g;
+    ~GlitchTick() {
+      for (int i = 0; i < 3; i++)
+        if (g[i] > 0)
+          g[i]--;
+    }
+  } glitchTick{palGlitch_};
+  if (lcdcOutDelay_ > 0 && --lcdcOutDelay_ == 0) lcdcOut_ = lcdcOutNew_;
+  if (p.x >= kWIDTH) return;
+  if (p.stall > 0) {
+    p.stall--;
+    return;
+  }
+  pipeFetcherDot();
+  pipePopDot();
+}
+
+void PPU::pipeFetcherDot() {
+  DmgPipe &p = pipe_;
+  if (p.step < kPipePushAt) {
+    if (p.step == kPipeReadTile) {
+      uint16_t base;
+      int mapX, mapY;
+      if (p.win) {
+        base = (regs_.lcdc & 0x40) ? 0x1C00 : 0x1800;
+        mapX = p.tileCol;
+	mapY = windowLine_;
+      } else {
+	base = (regs_.lcdc & 0x08) ? 0x1C00 : 0x1800;
+        mapX = ((regs_.scx >> 3) + p.tileCol) & 31;
+        mapY = (ly_ + regs_.scy) & 255;
+      }
+      p.tile = VRAM_[0][base + (mapY >> 3) * 32 + (mapX & 31)];
+    }
+    if (p.step == kPipeReadLo || p.step == kPipeReadHi) {
+      const int fineY = p.win ? (windowLine_ & 7) : ((ly_ + regs_.scy) & 7);
+      const int addr = ((regs_.lcdc & 0x10) ? p.tile * 16 : 0x1000 + (int8_t)p.tile * 16) + fineY * 2;
+      if (p.step == kPipeReadLo)
+        p.lo = VRAM_[0][addr];
+      if (p.step == kPipeReadHi)
+        p.hi = VRAM_[0][addr + 1];
+    }
+    p.step++;
+    return;
+  }
+  if (p.count > kPipePushWhenLeft) return;
+  if (p.firstFetch) {
+    p.firstFetch = false;
+    p.step = 0;
+    return;
+  }
+  for (int i = 0; i < 8; i++) {
+    const int bit = 7 - i;
+    p.fifo[(p.head + p.count + i) & 15] = (uint8_t)((((p.hi >> bit) & 1) << 1) | ((p.lo >> bit) & 1));
+  }
+  if (p.tileCol == 0) p.popHold = kPipeFirstPopDelay;
+  p.count += 8;
+  p.tileCol++;
+  p.step = 0;
+}
+
+void PPU::pipeFetchSprite(int k) {
+  const int s = pipe_.sprIdx[k];
+  const int height = (regs_.lcdc & 0x04) ? 16 : 8;
+  const int top = (int)OAM_[s * 4] - 16;
+  uint8_t tile = OAM_[s * 4 + 2];
+  const uint8_t attr = OAM_[s * 4 + 3];
+  int r = (int)ly_ - top;
+  if (attr & 0x40)
+    r = height - 1 - r;
+  if (height == 16)
+    tile = (uint8_t)((tile & 0xFE) | (r >> 3));
+  r &= 7;
+  const uint8_t lo = VRAM_[0][tile * 16 + r * 2];
+  const uint8_t hi = VRAM_[0][tile * 16 + r * 2 + 1];
+  const int sx = pipe_.sprX[k] - 8;
+  for (int px = 0; px < 8; px++) {
+    const int x = sx + px;
+    if (x < 0 || x >= kWIDTH)
+      continue;
+    const int bit = (attr & 0x20) ? px : 7 - px;
+    const int color = (((hi >> bit) & 1) << 1) | ((lo >> bit) & 1);
+    if (color != 0 && sprCol_[x] == 0) {
+      sprCol_[x] = (uint8_t)color;
+      sprAttr_[x] = attr;
+    }
+  }
+}
+
+void PPU::pipePopDot() {
+  DmgPipe &p = pipe_;
+  if (p.count == 0)
+    return;
+  if (p.popHold > 0) {
+    p.popHold--;
+    return;
+  }
+  if (!p.win && !p.winStarted && (regs_.lcdc & 0x20) && p.wyOk && regs_.wx <= 166 &&
+      ((regs_.wx >= 7 && p.x == regs_.wx - 7) || (regs_.wx < 7 && p.x == 0))) {
+    p.win = true;
+    p.winStarted = true;
+    p.count = 0;
+    p.step = 0;
+    p.tileCol = 0;
+    p.discard = regs_.wx < 7 ? 7 - regs_.wx : 0;
+    return;
+  }
+  if (p.discard > 0) {
+    p.head++;
+    p.count--;
+    p.discard--;
+    return;
+  }
+  if (regs_.lcdc & 0x02) {
+    int stall = 0;
+    for (int k = 0; k < p.nSpr; k++) {
+      if (p.sprDone[k] || p.sprX[k] - 8 > p.x) continue;
+      p.sprDone[k] = true;
+      if (p.sprX[k] >= 168)
+        continue;
+      const int pos = p.sprX[k] + regs_.scx;
+      if ((pos >> 3) != p.lastTile) {
+        stall += std::max(0, 5 - (pos & 7));
+        p.lastTile = pos >> 3;
+      }
+      stall += 6;
+      pipeFetchSprite(k);
+    }
+    if (stall > 0) {
+      p.stall = stall - 1;
+      return;
+    }
+  }
+  const uint8_t raw = p.fifo[p.head++ & 15];
+  p.count--;
+  const int bgIdx = (lcdcOut_ & 0x01) ? raw : 0;
+  const uint8_t bgpNow = palGlitch_[0] ? (uint8_t)(regs_.bgp | palOld_[0]) : regs_.bgp;
+  uint32_t shade = kDMGShades[(bgpNow >> (bgIdx * 2)) & 3];
+  if ((lcdcOut_ & 0x02) && sprCol_[p.x] != 0) {
+    const uint8_t a = sprAttr_[p.x];
+    if (!((a & 0x80) && bgIdx != 0)) {
+      const int which = (a & 0x10) ? 2 : 1;
+      const uint8_t cur = (a & 0x10) ? regs_.obp1 : regs_.obp0;
+      const uint8_t pal = palGlitch_[which] ? (uint8_t)(cur | palOld_[which]) : cur;
+      shade = kDMGShades[(pal >> (sprCol_[p.x] * 2)) & 3];
+    }
+  }
+  frame_[ly_ * kWIDTH + p.x] = shade;
+  p.x++;
+}
+
+void PPU::pipeFinish() {
+  int gaurd = 4000;
+  while (pipe_.x < kWIDTH && gaurd-- > 0)
+    pipeDot();
+  if(pipe_.winStarted)windowLine_++;
 }
 
 bool PPU::consumeFrameReady() {
@@ -294,6 +507,7 @@ void PPU::buildPaletteLUTs() {
 // for the background and window rendering and the object/sprite rendering
 
 void PPU::renderScanLine() {
+  if(!CGB_)return;
   VRAM_[0] = MemoryBus_VRAM(0);
   VRAM_[1] = MemoryBus_VRAM(1);
   OAM_ = MemoryBus_OAM();
@@ -471,6 +685,9 @@ void PPU::write(uint16_t addr, uint8_t val) {//controls and writes
   switch (addr) {
   case 0xFF40: {
     const bool wasON = LCD_ON();
+    lcdcOutNew_ = val;
+    lcdcOutDelay_ = kLcdcOutDelay;
+    if (kLcdcOutDelay == 0) lcdcOut_ = val;
     regs_.lcdc = val;
     if (wasON && !LCD_ON())
       LCDturn_OFF();
@@ -493,9 +710,9 @@ void PPU::write(uint16_t addr, uint8_t val) {//controls and writes
       update_stat_line();
     }
     break;
-  case 0xFF47: regs_.bgp = val; break;
-  case 0xFF48: regs_.obp0 = val; break;
-  case 0xFF49: regs_.obp1 = val; break;
+  case 0xFF47: palOld_[0] = regs_.bgp; palGlitch_[0] = kPaletteGlitchDots; regs_.bgp = val; break;
+  case 0xFF48: palOld_[1] = regs_.obp0; palGlitch_[1] = kPaletteGlitchDots; regs_.obp0 = val; break;
+  case 0xFF49: palOld_[2] = regs_.obp1; palGlitch_[2] = kPaletteGlitchDots; regs_.obp1 = val; break;
   case 0xFF4A: regs_.wy = val; break;
   case 0xFF4B: regs_.wx = val; break;
   default: break;

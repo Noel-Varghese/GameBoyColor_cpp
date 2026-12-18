@@ -316,7 +316,10 @@ static bool test_mode = false;
 void CPU_set_test_mode(bool on) { test_mode = on; }
 void cpu_LD_B_B() {
   set_r8(dest_r8(), src_r8());
-  if (test_mode) {
+  if (test_mode && coreScreenShotArmed()) {
+    coreScreenShotTrigger();
+  }
+  else if (test_mode) {
     const bool pass = registers.B == 3 && registers.C == 5 &&
                       registers.D == 8 && registers.E == 13 &&
                       registers.H == 21 && registers.L == 34;
