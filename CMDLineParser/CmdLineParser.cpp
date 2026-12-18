@@ -1,5 +1,6 @@
 #include "CmdLineParser.h"
 #include <stdexcept>
+#include <cstdlib>
 
 using namespace std;
 
@@ -16,7 +17,11 @@ void TCmdLineParser::PrintHelpMessage(){
   cout << "\t -d, --dmg \t\t\t Run as an original Game Boy (DMG), even if the "
           "ROM supports Color"
        << endl;
-  cout<<"\t -t, --test \t\t\t Headless test mode for Mooneye-style ROMs: no window/sound, no speed limit, exit code 0 = pass, 1 = fail, 2 = timeout, 3 = crash"<<endl;
+  cout << "\t -t, --test \t\t\t Headless test mode for Mooneye-style ROMs: no "
+          "window/sound, no speed limit, exit code 0 = pass, 1 = fail, 2 = "
+          "timeout, 3 = crash"
+       << endl;
+  cout<<"\t --screenshot FILE \t\t In test mode: when the ROM runs LD B,B, save the screen to FILE (.ppm) instead of checking registers"<<endl;
   cout<<"\t --max-seconds N \t\t In test mode give up after N emulated seconds (default 120)"<<endl;
   cout<<"A path with no option in front of it is considered as the rom"<<endl;
 }
@@ -45,6 +50,13 @@ bool TCmdLineParser::ParseCmdLine(int argc, char** argv){
     } else if (arg == "-d" || arg == "--dmg") {
       m_ForceDMG = true;
     } else if (arg == "-t" || arg == "--test") {
+      m_TestMode = true;
+    }else if (arg == "--screenshot") {
+      if (i + 1 >= argc) {
+        Log_ERROR(arg + " needs a file name");
+        return false;
+      }
+      m_Screenshot = argv[++i];
       m_TestMode = true;
     }else if (arg == "--max-seconds") {
       if (i + 1 >= argc) {
@@ -105,7 +117,7 @@ bool TCmdLineParser::isForceDMG() const{
 
 bool TCmdLineParser::isTestMode() const{ return m_TestMode; }
 int TCmdLineParser::getMaxSeconds() const { return m_MaxSeconds; }
-
+std::string TCmdLineParser::getSS() const { return m_Screenshot;} 
 bool TCmdLineParser::isHelpRequested() const{
   return m_HelpReq;
 }

@@ -44,6 +44,8 @@ static bool test_mode = false;
 static bool test_done = false;
 static int exit_code = 0;
 static uint64_t test_timeout_dots = 0;
+static std::string shot_path;
+static int shot_wait = -1;
 static uint32_t frame_cycle = 0;
 static uint64_t total_dots = 0;//ever dot emulated so far
 static uint64_t paced_dot = 0;//dots the pacing code
@@ -62,6 +64,7 @@ int coreInit(int argc, char** argv){
   if (test_mode) {
     CPU_set_test_mode(true);
     cart.DisableSaves(true);
+    shot_path = parser.getSS();
     APU_SetHeadless(true);
     test_timeout_dots = (uint64_t)parser.getMaxSeconds() * 4194304ULL;
     if (!parser.isLogLevelSet())
@@ -163,6 +166,27 @@ void coreShutdown() {
   SDL_Quit();
 }
 
+bool coreScreenShotArmed() { return test_mode && !shot_path.empty(); }
+void coreScreenShotTrigger() {
+  if (shot_wait < 0)
+    shot_wait = 3;
+}
+
+static bool writeSS() {
+  FILE *f = fopen(shot_path.c_str(), "wb");
+  if (!f)
+    return false;
+  const uint32_t *px = PPU_FrameBuffer();
+  fprintf(f, "P6\n%d %d\n255\n", SCREEN_WIDTH, SCREEN_HEIGHT);
+  for (int i = 0; i < SCREEN_WIDTH * SCREEN_HEIGHT; i++) {
+    const uint8_t rgb[3] = {(uint8_t)(px[i] >> 16), (uint8_t)(px[i] >> 8),
+                            (uint8_t)px[i]};
+    fwrite(rgb, 1, 3, f);
+  }
+  fclose(f);
+  return true;
+}
+
 void coreTestFinished(int code) {
   exit_code = code;
   test_done = true;
@@ -172,7 +196,15 @@ void coreTestFinished(int code) {
 int coreExitCode(){ return exit_code; }
 
 void coreOnFrame() {
-  if(test_mode)return;
+  if (test_mode) {
+    if (shot_wait > 0 && --shot_wait == 0) {
+      const bool ok = writeSS();
+      printf("RESULT %s screenshot\n", ok ? "PASS" : "FAIL");
+      fflush(stdout);
+      coreTestFinished(ok ? 0 : 1);
+    }
+    return;
+  }
   SDL_Event e;
   while(SDL_PollEvent(&e)){
     if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
