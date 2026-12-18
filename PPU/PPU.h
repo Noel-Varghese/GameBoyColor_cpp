@@ -102,6 +102,42 @@ Mode	Name	Purpose
     void TileSpan(int xStrt, int xEnd, int mapX0, int mapY, uint16_t mapBase);
     void renderSprites();
 
+    struct DmgPipe {
+      int x = 0;
+      int step = 0;
+      int tileCol = 0;
+      bool win = false;
+      bool winStarted = false;
+      bool wyOk = false;
+      bool firstFetch = true;
+      int discard = 0;
+      int stall = 0;
+      int popHold = 0;
+      int lastTile = -1;
+      uint8_t tile = 0, lo = 0, hi = 0;
+      uint8_t fifo[16] = {};
+      int head = 0, count = 0;
+      int nSpr = 0;
+      int sprX[10] = {}, sprIdx[10] = {};
+      bool sprDone[10] = {};
+    };
+
+    DmgPipe pipe_;
+    uint8_t palOld_[3] = {0, 0, 0};
+    uint8_t lcdcOut_ = 0;
+    uint8_t lcdcOutNew_ = 0;
+    int lcdcOutDelay_ = 0;
+    int palGlitch_[3] = {0, 0, 0};
+    uint8_t sprCol_[ppu::kWIDTH] = {};
+    uint8_t sprAttr_[ppu::kWIDTH] = {};
+    void pipeStrt();
+    void pipeRun(int dots);
+    void pipeDot();
+    void pipeFetcherDot();
+    void pipePopDot();
+    void pipeFetchSprite(int k);
+    void pipeFinish();
+    
     // color helpers
     static uint32_t DMG_color(uint8_t palette, int color);
     static uint32_t CGB_color(const uint8_t *palette, int pal, int color);
