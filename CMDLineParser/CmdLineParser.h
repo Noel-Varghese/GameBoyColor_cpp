@@ -9,6 +9,7 @@ class TCmdLineParser{
   int m_logLevel;
   bool m_HelpReq;
   bool m_ForceDMG;
+  std::string m_Screenshot;
   bool m_TestMode;
   int m_MaxSeconds;
 
@@ -25,6 +26,7 @@ class TCmdLineParser{
   bool isHelpRequested() const;
   bool isForceDMG() const;
   bool isTestMode() const;
+  std::string getSS() const;
   int getMaxSeconds() const;
 };
 
