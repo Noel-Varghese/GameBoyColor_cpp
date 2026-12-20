@@ -1,8 +1,11 @@
 #include "PPU.h"
 #include "../Memory/MemoryBus.h"
+#include "../MODEL/Model.h"
 #include <algorithm> 
 #include <cstdint>
 #include <cstring>
+
+
 static const int kLcdOnStartDots = 4;
 static const int kOamBugRowBias = 1;
 static const int kDmgMode3Start = 84;
@@ -16,6 +19,8 @@ static const int kPipeReadLo = 2;
 static const int kPipeReadHi = 3;
 static const int kPipePushAt = (kPipeReadHi + 1 > 6) ? kPipeReadHi + 1 : 6;
 static const int kLcdcOutDelay = 2;
+static const int kPipeLeadCgb = -1;
+static const int kPaletteGlitchDotsCgb = 0;
 
 using namespace ppu;
 
@@ -32,9 +37,9 @@ void PPU::update_LYC() { lycFlag_ = (ly_ == regs_.lyc); }
 uint8_t PPU::statMode() const {
   if (!LCD_ON())
     return 0;
-  if (!CGB_ && mode_ == PPUMode::OAMSearch && (lcdFirstLine_ || dots_ < 4))
+  if (mode_ == PPUMode::OAMSearch && (lcdFirstLine_ || dots_ < 4))
     return 0;
-  if (!CGB_ && ly_ == kHEIGHT && dots_ < 4)
+  if (!hwCGB_ && ly_ == kHEIGHT && dots_ < 4)
     return 0;
   return (uint8_t)mode_;
 }
@@ -42,7 +47,7 @@ uint8_t PPU::statMode() const {
 void PPU::update_stat_line() { // handles LCD stat interrupts
   const uint8_t s = regs_.stat;
   const uint8_t m = statMode();
-  bool line = LCD_ON() && ((lycFlag_ && (s & 0x40)) || ((CGB_ ? m == 0 : hBlankIrq_) && (s & 0x08)) || (m == 1 && (s & 0x10)) || (!CGB_ && ly_ == 0 && !lcdFirstLine_ && mode_ == PPUMode::OAMSearch && dots_ < 4 && (s & 0x10)) || (m == 2 && (s & 0x20)) || (!CGB_ && mode_ == PPUMode::OAMSearch && !lcdFirstLine_ && ly_ >= 1 && ly_ < kHEIGHT && (s & 0x20))) ;
+  bool line = LCD_ON() && ((lycFlag_ && (s & 0x40)) || (hBlankIrq_ && (s & 0x08)) || (m == 1 && (s & 0x10)) || (!hwCGB_ && ly_ == 0 && !lcdFirstLine_ && mode_ == PPUMode::OAMSearch && dots_ < 4 && (s & 0x10)) || (m == 2 && (s & 0x20)) || (mode_ == PPUMode::OAMSearch && !lcdFirstLine_ && ly_ >= 1 && ly_ < kHEIGHT && (s & 0x20)));
   if (line && !statLine)
     MemoryBusRequestInterrupt(1);
   statLine = line;
@@ -53,6 +58,13 @@ void PPU::update_stat_line() { // handles LCD stat interrupts
 //DMG is digital monochrome hardware it is what gives the greyscale
 uint32_t PPU::DMG_color(uint8_t palette, int color) {//converts a DMG palette entry into a greyscale
   return kDMGShades[(palette >> (color * 2)) & 3];
+}
+
+uint32_t PPU::pipeShade(int which, uint8_t reg, int idx) {
+  const int shade = (reg >> (idx * 2)) & 3;
+  if (!hwCGB_)
+    return kDMGShades[shade];
+  return which == 0 ? CGB_color(MemoryBus_BG_pallete(), 0, shade) : CGB_color(MemoryBus_OBJECT_pallete(), which - 1, shade);
 }
 
 uint32_t PPU::CGB_color(const uint8_t *palette, int pal, int color) {//converts a CGB pallete to color
@@ -68,8 +80,9 @@ uint32_t PPU::CGB_color(const uint8_t *palette, int pal, int color) {//converts 
 }
 
 // initializing PPU
-void PPU::init(bool CGB) {
+void PPU::init(bool CGB, bool CGB_HW) {
   CGB_ = CGB;
+  hwCGB_ = CGB_HW;
   regs_ = LCDRegisters{};
   dots_ = 0;
   ly_ = 0;
@@ -84,18 +97,18 @@ void PPU::init(bool CGB) {
 // timing / state
 int PPU::PhaseBound() const {
   if (ly_ >= kHEIGHT)
-    return (!CGB_ && dots_ < 4) ? 4 : kDotsPerLine;
+    return (dots_ < 4) ? 4 : kDotsPerLine;
   switch (mode_) {
   case PPUMode::OAMSearch:
     if (CGB_)
       return kOAMSearchDots;
     return (!lcdFirstLine_ && dots_ < 4) ? 4 : kDmgMode3Start;
   case PPUMode::Drawing:
-    if (!CGB_ && !hBlankIrq_ && hBlankIrqDot_ < mode3End_)
+    if (!hBlankIrq_ && hBlankIrqDot_ < mode3End_)
       return hBlankIrqDot_;
     return mode3End_;
   default:
-    if (!CGB_ && mode_ == PPUMode::HBlank && !hBlankIrq_ &&
+    if (mode_ == PPUMode::HBlank && !hBlankIrq_ &&
         hBlankIrqDot_ > dots_)
       return hBlankIrqDot_;
     return kDotsPerLine;
@@ -113,7 +126,7 @@ void PPU::EOL() {
     ly_ = 0;
     windowLine_ = 0;
   }
-  if (CGB_)
+  if (hwCGB_)
     update_LYC();
   else
     lycFlag_ = false;
@@ -127,24 +140,26 @@ void PPU::EOL() {
     }
   }
   update_stat_line();
+  if (hwCGB_ && ly_ == kHEIGHT && !statLine && (regs_.stat & 0x20))
+    MemoryBusRequestInterrupt(1);   
 }
 
 void PPU::advancePhase() {//moves PPU from one operating mode to another
   if (ly_ >= kHEIGHT) {//enters into vBlank after all the 144 scanlines are completed
-    if (!CGB_ && dots_ == 4) {
+    if (dots_ == 4) {
       update_LYC();
       update_stat_line();
       if (ly_ == kHEIGHT) {
         MemoryBusRequestInterrupt(0);
         FrameReady_ = true;
-        if (!statLine && (regs_.stat & 0x20))
+        if (!hwCGB_ && !statLine && (regs_.stat & 0x20))
           MemoryBusRequestInterrupt(1);
       }
     } else {
       EOL();
     }
   } else if (mode_ == PPUMode::OAMSearch) {
-    if (!CGB_ && !lcdFirstLine_ && dots_ == 4) {
+    if (!lcdFirstLine_ && dots_ == 4) {
       update_LYC();
       update_stat_line();
       return;
@@ -152,25 +167,23 @@ void PPU::advancePhase() {//moves PPU from one operating mode to another
     mode_ = PPUMode::Drawing;
     if (!CGB_)
       pipeStrt();
-    mode3End_ =
-        CGB_ ? kDrawingEndDot
-             : (uint16_t)(kDmgMode3End - 3 + (regs_.scx & 7) + spritePenalty());
+    mode3End_ = (uint16_t)(kDmgMode3End - 3 + (regs_.scx & 7) + spritePenalty());
     hBlankIrqDot_ = (uint16_t)(((mode3End_ + 6) & ~3) - 4);
     update_stat_line();
   } else if (mode_ == PPUMode::Drawing) {
-    if (!CGB_ && !hBlankIrq_ && dots_ < mode3End_) {
+    if (!hBlankIrq_ && dots_ < mode3End_) {
       hBlankIrq_ = true;
       update_stat_line();
       return;
     }
     renderScanLine();
     mode_ = PPUMode::HBlank;
-    if (!CGB_ && !hBlankIrq_ && hBlankIrqDot_ <= dots_)
+    if (!hBlankIrq_ && hBlankIrqDot_ <= dots_)
       hBlankIrq_ = true;
     update_stat_line();
     if(CGB_)MemoryBus_hdma_hblank();
   } else {
-    if (!CGB_ && !hBlankIrq_ && dots_ == hBlankIrqDot_ &&
+    if (!hBlankIrq_ && dots_ == hBlankIrqDot_ &&
         dots_ < kDotsPerLine) {
       hBlankIrq_ = true;
       update_stat_line();
@@ -272,10 +285,11 @@ void PPU::pipeStrt() {
       std::swap(p.sprIdx[b], p.sprIdx[b - 1]);
     }
   }
-  if (kPipeLead >= 0)
-    pipeRun(kPipeLead);
+  const int lead = hwCGB_ ? kPipeLeadCgb : kPipeLead;
+  if (lead >= 0)
+    pipeRun(lead);
   else
-    p.stall = -kPipeLead;
+    p.stall = -lead;
 }
 
 void PPU::pipeRun(int dots) {
@@ -422,15 +436,16 @@ void PPU::pipePopDot() {
   const uint8_t raw = p.fifo[p.head++ & 15];
   p.count--;
   const int bgIdx = (lcdcOut_ & 0x01) ? raw : 0;
-  const uint8_t bgpNow = palGlitch_[0] ? (uint8_t)(regs_.bgp | palOld_[0]) : regs_.bgp;
-  uint32_t shade = kDMGShades[(bgpNow >> (bgIdx * 2)) & 3];
+  const uint8_t bgpNow =
+      palGlitch_[0] ? (uint8_t)(regs_.bgp | palOld_[0]) : regs_.bgp;
+  uint32_t shade = pipeShade(0, bgpNow, bgIdx);;
   if ((lcdcOut_ & 0x02) && sprCol_[p.x] != 0) {
     const uint8_t a = sprAttr_[p.x];
     if (!((a & 0x80) && bgIdx != 0)) {
       const int which = (a & 0x10) ? 2 : 1;
       const uint8_t cur = (a & 0x10) ? regs_.obp1 : regs_.obp0;
       const uint8_t pal = palGlitch_[which] ? (uint8_t)(cur | palOld_[which]) : cur;
-      shade = kDMGShades[(pal >> (sprCol_[p.x] * 2)) & 3];
+      shade = pipeShade(which, pal, sprCol_[p.x]);
     }
   }
   frame_[ly_ * kWIDTH + p.x] = shade;
@@ -451,7 +466,7 @@ bool PPU::consumeFrameReady() {
 }
 
 void PPU::OAM_bug(int kind, uint8_t *oam) {
-  if (CGB_ || !LCD_ON() || mode_ != PPUMode::OAMSearch || ly_ >= ppu::kHEIGHT ||
+  if (hwCGB_ || !LCD_ON() || mode_ != PPUMode::OAMSearch || ly_ >= ppu::kHEIGHT ||
       lcdFirstLine_)
     return;
   const int row = (int)(dots_ >> 2) + kOamBugRowBias;
@@ -710,9 +725,12 @@ void PPU::write(uint16_t addr, uint8_t val) {//controls and writes
       update_stat_line();
     }
     break;
-  case 0xFF47: palOld_[0] = regs_.bgp; palGlitch_[0] = kPaletteGlitchDots; regs_.bgp = val; break;
-  case 0xFF48: palOld_[1] = regs_.obp0; palGlitch_[1] = kPaletteGlitchDots; regs_.obp0 = val; break;
-  case 0xFF49: palOld_[2] = regs_.obp1; palGlitch_[2] = kPaletteGlitchDots; regs_.obp1 = val; break;
+  case 0xFF47: palOld_[0] = regs_.bgp; palGlitch_[0] = hwCGB_ ? kPaletteGlitchDotsCgb : kPaletteGlitchDots; 
+    regs_.bgp = val; break;
+  case 0xFF48: palOld_[1] = regs_.obp0; palGlitch_[1] = hwCGB_ ? kPaletteGlitchDotsCgb : kPaletteGlitchDots; 
+    regs_.obp0 = val; break;
+  case 0xFF49: palOld_[2] = regs_.obp1; palGlitch_[2] = hwCGB_ ? kPaletteGlitchDotsCgb : kPaletteGlitchDots; 
+    regs_.obp1 = val; break;
   case 0xFF4A: regs_.wy = val; break;
   case 0xFF4B: regs_.wx = val; break;
   default: break;
@@ -723,7 +741,11 @@ void PPU::write(uint16_t addr, uint8_t val) {//controls and writes
 //provides global interface functions for accessing the PPU instances.
 static PPU g_ppu;
 
-void PPU_init(bool CGB) { g_ppu.init(CGB); }
+void PPU_init(bool CGB, bool CGB_HW) {
+  g_ppu.init(CGB, CGB_HW);
+  g_ppu.tick(ModelGet().ppu_Dot);
+  g_ppu.consumeFrameReady();
+}
 void PPU_tick(uint32_t dots) { g_ppu.tick(dots); }
 uint8_t PPU_read(uint16_t addr) { return g_ppu.read(addr); }
 void PPU_write(uint16_t addr, uint8_t val) { g_ppu.write(addr, val); }

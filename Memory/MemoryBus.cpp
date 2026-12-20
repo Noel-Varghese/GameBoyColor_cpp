@@ -4,6 +4,7 @@
 #include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include "../TIMER/timer.h"
+#include "../MODEL/Model.h"
 #include "MemoryBus.h"
 #include <cstdint>
 #include <cstring>
@@ -27,6 +28,7 @@ FFFF	FFFF	Interrupt Enable register (IE)
 
 static Cartridge* cart = nullptr;
 static bool CGB_mode = false;
+static bool hw_CGB = false;
 
 static uint8_t VRAM [2][0x2000]; //8000 - 9FFF
 static uint8_t EXTERNAL_RAM[0x2000]; //A000 - BFFF
@@ -100,6 +102,7 @@ static const IODefault PowerUpCGB[]={
 void MemoryBus_init(Cartridge* c, bool CGB){
   cart = c;
   CGB_mode = CGB;
+  hw_CGB = ModelGet().CGB_Hardware;
   memset(VRAM, 0, sizeof(VRAM));
   memset(EXTERNAL_RAM, 0, sizeof(EXTERNAL_RAM));
   memset(WRAM, 0, sizeof(WRAM));
@@ -127,6 +130,22 @@ void MemoryBus_init(Cartridge* c, bool CGB){
   if(CGB_mode){
     for(const IODefault& d : PowerUpCGB) IO[d.offset] = d.val;
   }
+  if (hw_CGB) {
+    for (int i = 0; i < 64; i += 2) {
+      BG_pallete[i] = OBJECT_pallete[i] = 0xFF;
+      BG_pallete[i+1] = OBJECT_pallete[i + 1] = 0x7F;
+    }
+    IO[0x68] = 0xC8;
+    IO[0x6A] = 0xD0;
+    IO[0x75] = 0x8F;
+    if (!CGB_mode) {
+      static const uint8_t kCompatPalette[8] = {0xFF, 0x7F, 0xEF, 0x1B, 0x80, 0x61, 0x00, 0x00}; 
+      memcpy(BG_pallete, kCompatPalette, 8); 
+      memcpy(OBJECT_pallete, kCompatPalette, 8); 
+      memcpy(OBJECT_pallete + 8, kCompatPalette, 8);
+      IO[0x6C] = 0x01;
+    }
+  }
 }
 
 bool MemoryBusCGB_Mode(){ return CGB_mode; }
@@ -141,7 +160,7 @@ static bool IO_unused(uint16_t a) {
   if (a == 0xFF03 || (a >= 0xFF08 && a <= 0xFF0E) || a == 0xFF4E)
     return true;
   if (!CGB_mode)
-    return a >= 0xFF4C && a != 0xFF50;
+    return a >= 0xFF4C && a != 0xFF50 && !(hw_CGB && (a == 0xFF4F || (a >= 0xFF68 && a <= 0xFF6C) || (a >= 0xFF72 && a <= 0xFF73) || (a >= 0xFF75 && a <= 0xFF77)));
   return (a >= 0xFF57 && a <= 0xFF67) || (a >= 0xFF6D && a <= 0xFF6F) || a == 0xFF71 || (a >= 0xFF78 && a <= 0xFF7F);
 }
 
@@ -149,7 +168,7 @@ static uint8_t IO_read(uint16_t addr) {
   if (IO_unused(addr))
     return 0xFF;
   if ((addr >= 0xFF10 && addr <= 0xFF3F) ||
-      (CGB_mode && (addr == 0xFF76 || addr == 0xFF77)))
+      (hw_CGB && (addr == 0xFF76 || addr == 0xFF77)))
     return APU_read(addr); // reads and manages the audio
   if(addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46)return PPU_read(addr);
   switch(addr){
@@ -161,6 +180,17 @@ static uint8_t IO_read(uint16_t addr) {
     return (uint8_t)(0xE0 | IO[0x0F]);
   case 0xFF50:return 0xFF;
   case 0xFF41: return (uint8_t)(0x80 | IO[0x41]);
+  }
+  if (hw_CGB) {
+    switch(addr){ 
+    case 0xFF4F: return (uint8_t)(0xFE | VRAM_BANK); 
+    case 0xFF68: return (uint8_t)(0x40 | IO[0x68]); 
+    case 0xFF69: return CGB_mode ? BG_pallete[IO[0x68] & 0x3F] : 0xFF; 
+    case 0xFF6A: return (uint8_t)(0x40 | IO[0x6A]); 
+    case 0xFF6B: return CGB_mode ? OBJECT_pallete[IO[0x6A] & 0x3F] : 0xFF; 
+    case 0xFF6C: return (uint8_t)(0xFE | (IO[0x6C] & 0x01)); 
+    case 0xFF75: return (uint8_t)(0x8F | (IO[0x75] & 0x70));
+    }
   }
   if(!CGB_mode){
     if(addr == 0xFF4C || addr == 0xFF4D || addr == 0xFF4F || (addr >= 0xFF51 && addr <= 0xFF55) || (addr>= 0xFF68 && addr <= 0xFF6C) || addr == 0xFF70) return 0xFF;
@@ -328,6 +358,16 @@ static void IO_write(uint16_t addr, uint8_t val) {
   case 0xFF50:
     IO[0x50] = val;
     return;
+  }
+  if (hw_CGB) {
+    switch(addr){
+    case 0xFF4F: VRAM_BANK = val & 0x01; return;
+    case 0xFF68: IO[0x68] = (uint8_t)(val & 0xBF); return; 
+    case 0xFF69: { if(!CGB_mode) return; uint8_t i = IO[0x68] & 0x3F; BG_pallete[i] = val; if(IO[0x68] & 0x80) IO[0x68] = (uint8_t)(0x80 | ((i + 1) & 0x3F)); return; }
+    case 0xFF6A: IO[0x6A] = (uint8_t)(val & 0xBF); return; 
+    case 0xFF6B: { if(!CGB_mode) return; uint8_t i = IO[0x6A] & 0x3F; OBJECT_pallete[i] = val; if(IO[0x6A] & 0x80) IO[0x6A] = (uint8_t)(0x80 | ((i + 1) & 0x3F)); return; } 
+    case 0xFF75: IO[0x75] = (uint8_t)(val & 0x70); return;
+    }
   }
   if(!CGB_mode){
     if(addr == 0xFF4C || addr == 0xFF4D || addr == 0xFF4F || (addr >= 0xFF51 && addr <= 0xFF55) || (addr >= 0xFF68 && addr <= 0xFF6C) || addr == 0xFF70) return;

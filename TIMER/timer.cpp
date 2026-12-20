@@ -1,6 +1,7 @@
 #include "timer.h"
 #include "../Memory/MemoryBus.h"
 #include "../APU/APU.h"
+#include "../MODEL/Model.h"
 #include <cstdint>
 
 static uint16_t div_counter = 0;
@@ -36,7 +37,7 @@ static void incrementTIMA() {
 }
 
 void Timer_init() {
-  div_counter = 0xABC8;
+  div_counter = ModelGet().div_Counter;
   TIMA = 0;
   TMA = 0;
   TAC = 0;

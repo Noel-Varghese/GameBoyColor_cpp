@@ -49,8 +49,8 @@ Mode	Name	Purpose
   // PPU
   class PPU {
   public:
-    explicit PPU(bool CGB = false) { init(CGB); }
-    void init(bool CGB);
+    explicit PPU(bool CGB = false, bool CGB_HW = false) { init(CGB, CGB_HW); }
+    void init(bool CGB, bool CGB_HW);
     void tick(uint32_t dots); // advance ppu by dot cycles
     uint8_t read(uint16_t addr) const;
     void write(uint16_t addr, uint8_t val);
@@ -62,12 +62,12 @@ Mode	Name	Purpose
         return true;
       if (mode_ == PPUMode::Drawing)
         return false;
-      return CGB_ || lcdFirstLine_ || dots_ < 80 ;
+      return hwCGB_ || lcdFirstLine_ || dots_ < 80 ;
     }
     bool OAM_accessible() const {
       if (!LCD_ON() || mode_ == PPUMode::HBlank || mode_ == PPUMode::VBlank)
         return true;
-      return !CGB_ && lcdFirstLine_ && mode_ == PPUMode::OAMSearch;
+      return !hwCGB_ && lcdFirstLine_ && mode_ == PPUMode::OAMSearch;
     }
     bool VRAM_writable() const {
       return !LCD_ON() || mode_ != PPUMode::Drawing;
@@ -77,7 +77,7 @@ Mode	Name	Purpose
         return true;
       if (mode_ == PPUMode::Drawing)
         return false;
-      return !CGB_ && (lcdFirstLine_ || dots_ < 4 || dots_ >= 80);
+      return !hwCGB_ && (lcdFirstLine_ || dots_ < 4 || dots_ >= 80);
     }
     uint8_t statMode() const;
     void OAM_bug(int kind, uint8_t *oam);
@@ -140,10 +140,12 @@ Mode	Name	Purpose
     
     // color helpers
     static uint32_t DMG_color(uint8_t palette, int color);
+    uint32_t pipeShade(int which, uint8_t reg, int idx);
     static uint32_t CGB_color(const uint8_t *palette, int pal, int color);
 
     // state
     bool CGB_ = false;
+    bool hwCGB_ = false;
     LCDRegisters regs_;
     PPUMode mode_ = PPUMode::OAMSearch;
     uint16_t dots_ = 0;//dot counter inside the current scanline
@@ -172,7 +174,7 @@ Mode	Name	Purpose
     const uint8_t *OAM_ = nullptr;
   };
 
-void PPU_init(bool cgb);
+void PPU_init(bool cgb, bool CGB_HW);
 void PPU_tick(uint32_t dots);
 uint8_t PPU_read(uint16_t add);
 void PPU_write(uint16_t add, uint8_t val);
