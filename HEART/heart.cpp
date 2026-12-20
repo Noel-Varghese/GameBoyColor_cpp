@@ -8,6 +8,7 @@
 #include "../TIMER/timer.h"
 #include "../PPU/PPU.h"
 #include "../APU/APU.h"
+#include "../MODEL/Model.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
@@ -111,15 +112,18 @@ int coreInit(int argc, char** argv){
   
   }
   //Memory Bus
-  bool cgb = cart.is_cgb();
-  if (parser.isForceDMG()) {//needed for Blargg's test for OAM_bug
-    cgb = false;
+  HwModel hw = parser.isModelSet() ? parser.getModel() 
+             : (!parser.isForceDMG() && cart.is_cgb()) ? HwModel::CGB : HwModel::DMG; 
+  if (parser.isForceDMG() && !parser.isModelSet()) 
     Log_INFO("Forcing DMG (original Game Boy) mode");
-  }
+  ModelSet(hw);
+  const bool hwCGB = ModelGet().CGB_Hardware; 
+  const bool cgb = hwCGB && cart.is_cgb();
+  Log_INFO(std::string("console model: ") + ModelGet().name + (hwCGB && !cgb ? " (DMG compat mode)" : ""));
   MemoryBus_init(&cart, cgb);
   Timer_init();
-  PPU_init(cgb);
-  APU_init(cgb);
+  PPU_init(cgb, hwCGB);
+  APU_init(hwCGB);
   Joypad_init();
   CPU_set_model(cgb ? GBModel::CGB : GBModel::DMG);
   // CPU
@@ -217,8 +221,8 @@ void coreOnFrame() {
   if (keys[SDL_SCANCODE_A]) pressed |= JOY_LEFT; // A
   if (keys[SDL_SCANCODE_W]) pressed |= JOY_UP; // W
   if (keys[SDL_SCANCODE_S]) pressed |= JOY_DOWN;// S
-  if (keys[SDL_SCANCODE_Z]) pressed |= JOY_A; // Z
-  if (keys[SDL_SCANCODE_X]) pressed |= JOY_B; // X
+  if (keys[SDL_SCANCODE_K]) pressed |= JOY_A; // K
+  if (keys[SDL_SCANCODE_L]) pressed |= JOY_B; // L
   if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; // RIGHT SHIFT
   if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; // BACKSPACE
   Joypad_set(pressed); 

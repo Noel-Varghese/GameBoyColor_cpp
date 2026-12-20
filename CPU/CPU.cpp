@@ -4,6 +4,7 @@
 #include "../JOYPAD/JOYPAD.h"
 #include "../Cartridge/Cartridge.h"
 #include "../Memory/MemoryBus.h"
+#include "../MODEL/Model.h"
 #include "../Log/logger.h"
 #include <cstdio>
 #include <string>
@@ -39,40 +40,14 @@ void CPU_init(Cartridge* c){
 }
   
 void CPU_reset(){
-  //boots after executing boot rom registers
-  //needed to put the emu in the correct state
-  GBModel m = model;
-  if(m == GBModel::AUTO) m = (cart && cart->is_cgb()) ? GBModel::CGB : GBModel::DMG;
-  const char* name = "DMG";
-  switch(m){
-    case GBModel::CGB:
-    name = "CGB (GAME BOY COLOR)";
-    registers.AF = 0x1180;
-    registers.BC = 0x0000;
-    registers.DE = 0xFF56;
-    registers.HL = 0x000D;
-    break;
-    case GBModel::SGB:
-    name = "SGB (SUPER GAME BOY)";
-    registers.AF = 0x0100;
-    registers.BC = 0x0014;
-    registers.DE = 0x0000;
-    registers.HL = 0xC060;
-    break;
-    case GBModel::SGB2:
-    name = "SGB2 (SUPER GAME BOY 2)";
-    registers.AF = 0xFF00;
-    registers.BC = 0x0014;
-    registers.DE = 0x0000;
-    registers.HL = 0xC060;
-    break;
-    default:
-    registers.AF = 0x01B0;
-    registers.BC = 0x0013;
-    registers.DE = 0x00D8;
-    registers.HL = 0x014D;
-    break;
-  }
+  // boots after executing boot rom registers
+  // needed to put the emu in the correct state
+  const ModelProfile& m = ModelGet(); 
+  const bool cgbMode = m.CGB_Hardware && MemoryBusCGB_Mode(); 
+  registers.AF = m.AF; 
+  registers.BC = m.BC; 
+  registers.DE = cgbMode ? m.deCGBmode : m.DE; 
+  registers.HL = cgbMode ? m.hlCGBmode : m.HL;
   registers.SP = 0xFFFE;
   registers.PC = 0x0100;
   ime = false;
@@ -80,7 +55,7 @@ void CPU_reset(){
   halted = false;
   HaltBug = false;
   stopped = false;
-  Log_INFO(std::string("CPU reset, model: ") + name);
+  Log_INFO(std::string("CPU reset, model: ") + m.name);
 }
 
 [[maybe_unused]]static std::string trace_line(uint16_t PC){

@@ -3,12 +3,15 @@
 #include <iostream>
 #include <string>
 #include "../Log/logger.h"
+#include "../MODEL/Model.h"
 
 class TCmdLineParser{
   std::string m_RomFileName;
   int m_logLevel;
   bool m_HelpReq;
   bool m_ForceDMG;
+  bool m_ModelSet;
+  HwModel m_Model;
   std::string m_Screenshot;
   bool m_TestMode;
   int m_MaxSeconds;
@@ -25,6 +28,8 @@ class TCmdLineParser{
   int getLogLevel() const;
   bool isHelpRequested() const;
   bool isForceDMG() const;
+  bool isModelSet() const;
+  HwModel getModel() const;
   bool isTestMode() const;
   std::string getSS() const;
   int getMaxSeconds() const;
