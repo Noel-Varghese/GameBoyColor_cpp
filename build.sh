@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# always build from the repo root, wherever you run the script from
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
 OUT="gbc"
 FLAGS="-std=c++17 -Wall -Wextra"
 MODE="${1:-release}"
@@ -31,10 +34,10 @@ else
   SDL_FLAGS="-lSDL3"
 fi
 
-mapfile -t SOURCES < <(find . -name '*.cpp' -not -path './build/*')
+mapfile -t SOURCES < <(find src -name '*.cpp')
 
 if [ ${#SOURCES[@]} -eq 0 ]; then
-  echo "no .cpp files found"
+  echo "no .cpp files found in src/"
   exit 1
 fi
 
