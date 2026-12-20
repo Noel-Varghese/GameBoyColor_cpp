@@ -1,5 +1,6 @@
 #include "JOYPAD.h"
 #include "../Memory/MemoryBus.h"
+#include "../MODEL/Model.h"
 
 static uint8_t pressed = 0;
 static uint8_t select_bits = 0x30;
@@ -16,7 +17,7 @@ static uint8_t ip_lines() {
 
 void Joypad_init() {
   pressed = 0;
-  select_bits = 0x00;
+  select_bits = ModelGet().JoypadSelect;
 }
 
 void Joypad_set(uint8_t pressed_mask) {
