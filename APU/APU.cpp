@@ -2,6 +2,7 @@
 #include "../Log/logger.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_audio.h>
+#include "../MODEL/Model.h"
 #include <cmath>
 //#include <codecvt>
 #include <cstdint>
@@ -343,7 +344,8 @@ void APU_SetHeadless(bool on){ headless = on; }
 void APU_init(bool cgb) {
   cgb_mode = cgb;//checks the hardware model
   memset(wave_RAM, 0, sizeof(wave_RAM));
-  LoadPowerUpState();//initializes the sound hardware
+  LoadPowerUpState(); // initializes the sound hardware
+  if(!(ModelGet().NR52 & 0x01))sq1.enabled = false;
   charge_factor = (float)std::pow(cgb ? 0.998943 : 0.999958,
                                   (double)kCPUClock / (double)kSampleRate);
   //reset audio timing

@@ -4,7 +4,7 @@
 
 using namespace std;
 
-TCmdLineParser::TCmdLineParser():m_RomFileName(""), m_logLevel(-1), m_HelpReq(false), m_ForceDMG(false), m_TestMode(false) , m_MaxSeconds(120){
+TCmdLineParser::TCmdLineParser():m_RomFileName(""), m_logLevel(-1), m_HelpReq(false), m_ForceDMG(false),m_ModelSet(false), m_Model(HwModel::DMG), m_TestMode(false) , m_MaxSeconds(120){
 }
 void TCmdLineParser::PrintHelpMessage(){
   cout<<"Usage: gbc [options] [rom]" << endl;
@@ -17,6 +17,7 @@ void TCmdLineParser::PrintHelpMessage(){
   cout << "\t -d, --dmg \t\t\t Run as an original Game Boy (DMG), even if the "
           "ROM supports Color"
        << endl;
+  cout << "\t --model NAME \t\t\t Console model to emulate: " << ModelNames() << " (default: chosen from the ROM header)" << endl;
   cout << "\t -t, --test \t\t\t Headless test mode for Mooneye-style ROMs: no "
           "window/sound, no speed limit, exit code 0 = pass, 1 = fail, 2 = "
           "timeout, 3 = crash"
@@ -49,6 +50,16 @@ bool TCmdLineParser::ParseCmdLine(int argc, char** argv){
       SetRomFileName(argv[++i]);
     } else if (arg == "-d" || arg == "--dmg") {
       m_ForceDMG = true;
+    }else if (arg == "--model") { 
+      if (i + 1 >= argc) {
+        Log_ERROR(arg + " needs a model name: " + ModelNames()); 
+        return false;
+      } 
+      if (!ModelParse(argv[++i], m_Model)) { 
+        Log_ERROR(string("unknown model: ") + argv[i] + " (expected: " + ModelNames() + ")"); 
+        return false; 
+      } 
+      m_ModelSet = true; 
     } else if (arg == "-t" || arg == "--test") {
       m_TestMode = true;
     }else if (arg == "--screenshot") {
@@ -115,6 +126,8 @@ bool TCmdLineParser::isForceDMG() const{
   return m_ForceDMG;
 }
 
+bool TCmdLineParser::isModelSet() const { return m_ModelSet; }
+HwModel TCmdLineParser::getModel() const { return m_Model; }
 bool TCmdLineParser::isTestMode() const{ return m_TestMode; }
 int TCmdLineParser::getMaxSeconds() const { return m_MaxSeconds; }
 std::string TCmdLineParser::getSS() const { return m_Screenshot;} 
