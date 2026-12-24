@@ -1,0 +1,261 @@
+#include "UI.h"
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlrenderer3.h"
+#include <SDL3/SDL.h>
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+static SDL_Renderer* ui_renderer = nullptr;
+
+static ImVec4 accent_color = ImVec4(1.0f, 0.82f, 0.15f, 1.0f);
+
+static ImU32 accentU32(float aleph) {
+  return ImGui::ColorConvertFloat4ToU32(
+      ImVec4(accent_color.x, accent_color.y, accent_color.z, aleph));
+}
+
+static void ApplyTheme(ImVec4 accent) {
+  ImGuiStyle& s = ImGui::GetStyle();
+  ImVec4* c = s.Colors;
+
+  // shape: rounded like your mockup
+  s.WindowRounding = 14.0f;
+  s.FrameRounding  = 10.0f;
+  s.WindowBorderSize = 1.0f;
+  s.WindowPadding  = ImVec2(16, 16);
+
+  // dark base
+  c[ImGuiCol_WindowBg]      = ImVec4(0.07f, 0.07f, 0.08f, 0.96f);
+  c[ImGuiCol_Border]        = ImVec4(accent.x, accent.y, accent.z, 0.55f);
+  c[ImGuiCol_Text]          = ImVec4(0.95f, 0.95f, 0.95f, 1.0f);
+  c[ImGuiCol_TitleBg]       = ImVec4(0.10f, 0.10f, 0.11f, 1.0f);
+  c[ImGuiCol_TitleBgActive] = ImVec4(0.10f, 0.10f, 0.11f, 1.0f);
+
+  // buttons (dark, glow-colored on hover)
+  c[ImGuiCol_Button]        = ImVec4(0.14f, 0.14f, 0.15f, 1.0f);
+  c[ImGuiCol_ButtonHovered] = ImVec4(accent.x, accent.y, accent.z, 0.35f);
+  c[ImGuiCol_ButtonActive]  = ImVec4(accent.x, accent.y, accent.z, 0.60f);
+}
+
+static void drawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
+  for (int i = 1; i <= 8; i++) {
+    float grow  = i * 1.5f;
+    float alpha = 0.30f * (1.0f - i / 9.0f);
+    dl->AddRect(ImVec2(a.x - grow, a.y - grow), ImVec2(b.x + grow, b.y + grow),
+                accentU32(alpha), rounding + grow, 0, 2.0f);
+  }
+}
+
+struct GameEntry {
+  std::string name;
+  std::string path;
+};
+
+static std::string rom_dir = "src/ROM/games";
+static std::vector<GameEntry> games;          
+static std::string launch_path;
+
+static void scanRoms() {
+  games.clear();
+  std::error_code ec;   // so a missing folder doesn't crash us
+  for (const auto& entry : std::filesystem::directory_iterator(rom_dir, ec)) {
+    if (!entry.is_regular_file()) continue;
+    std::string ext = entry.path().extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c){ return (char)std::tolower(c); });
+    if (ext == ".gb" || ext == ".gbc")
+      games.push_back({entry.path().stem().string(), entry.path().string()});
+  }
+  std::sort(games.begin(), games.end(),
+            [](const GameEntry& a, const GameEntry& b){ return a.name < b.name; });
+}
+
+// widgets
+
+enum class Tab { Games, Cheats, Sav, Shaders, Settings };
+static Tab current_tab = Tab::Games;
+
+// A sidebar button. The active one gets a colored fill, border and glow.
+static bool sidebarButton(const char* label, bool active, float width){
+  if (active) ImGui::PushStyleColor(ImGuiCol_Button,
+      ImVec4(accent_color.x, accent_color.y, accent_color.z, 0.18f));
+  bool clicked = ImGui::Button(label, ImVec2(width, 48));
+  if (active) ImGui::PopStyleColor();
+
+  if (active) {
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    drawGlow(dl, a, b, 10.0f);
+    dl->AddRect(a, b, accentU32(0.95f), 10.0f, 0, 2.0f);
+  }
+  return clicked;
+}
+
+// Bar showing the folder we are scanning
+
+static void drawPathBar(float width){
+  const float h = 42.0f;
+  ImVec2 pos = ImGui::GetCursorScreenPos();
+  ImVec2 end(pos.x + width, pos.y + h);
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  dl->AddRectFilled(pos, end, IM_COL32(24, 24, 27, 255), 12.0f);
+  dl->AddRect(pos, end, accentU32(0.60f), 12.0f, 0, 1.5f);
+  dl->AddText(ImVec2(pos.x + 16, pos.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+              IM_COL32(235, 235, 235, 255), rom_dir.c_str());
+  ImGui::Dummy(ImVec2(width, h));   
+}
+
+static bool drawGameCard(const GameEntry& g, ImVec2 size){
+  ImVec2 pos = ImGui::GetCursorScreenPos();
+  ImVec2 end(pos.x + size.x, pos.y + size.y);
+
+  ImGui::PushID(g.path.c_str());
+  bool clicked = ImGui::InvisibleButton("card", size);   // invisible = we draw it ourselves
+  ImGui::PopID();
+  bool hovered = ImGui::IsItemHovered();
+  if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+  const float r = 14.0f;
+  const float name_h = 48.0f;
+
+  if (hovered) drawGlow(dl, pos, end, r);
+  dl->AddRectFilled(pos, end, IM_COL32(28, 28, 31, 255), r);
+
+  // cover placeholder: a color picked from the game's name
+  float hue = (float)(std::hash<std::string>{}(g.name) % 360) / 360.0f;
+  float cr, cg, cb;
+  ImGui::ColorConvertHSVtoRGB(hue, 0.45f, 0.55f, cr, cg, cb);
+  dl->AddRectFilled(ImVec2(pos.x + 6, pos.y + 6), ImVec2(end.x - 6, end.y - name_h),
+                    ImGui::ColorConvertFloat4ToU32(ImVec4(cr, cg, cb, 1.0f)),
+                    r - 4.0f, ImDrawFlags_RoundCornersTop);
+
+  // name at the bottom (clipped so long names don't spill out)
+  ImVec2 clip_a(pos.x + 10, end.y - name_h), clip_b(end.x - 10, end.y);
+  dl->PushClipRect(clip_a, clip_b, true);
+  dl->AddText(ImVec2(clip_a.x, clip_a.y + (name_h - ImGui::GetTextLineHeight()) * 0.5f),
+              IM_COL32(240, 240, 240, 255), g.name.c_str());
+  dl->PopClipRect();
+
+  dl->AddRect(pos, end, hovered ? accentU32(0.95f) : IM_COL32(60, 60, 66, 255),
+              r, 0, hovered ? 2.0f : 1.0f);
+  return clicked;
+}
+
+
+// screen
+static void DrawLauncherUI() {
+  ImGui::SetNextWindowPos(ImVec2(0, 0));
+  ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);   // square corners: it fills the window
+  ImGui::Begin("Launcher", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+               ImGuiWindowFlags_NoSavedSettings);
+  ImGui::PopStyleVar();
+
+  ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.09f, 0.10f, 1.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
+  ImGui::BeginChild("sidebar", ImVec2(230, 0));
+  ImGui::Dummy(ImVec2(0, 8));
+  ImGui::Indent(16);
+  ImGui::Text("GBC");
+  ImGui::TextDisabled("Game Boy Color Emulator");
+  ImGui::Dummy(ImVec2(0, 10));
+
+  const float bw = ImGui::GetContentRegionAvail().x - 16;   // button width
+  const char* labels[] = { "Games", "Cheats", "Sav", "Shaders", "Settings" };
+  for (int i = 0; i < 5; i++) {
+    if (sidebarButton(labels[i], (int)current_tab == i, bw))
+      current_tab = (Tab)i;
+    ImGui::Dummy(ImVec2(0, 4));
+  }
+  ImGui::Unindent(16);
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  ImGui::PopStyleColor();
+
+  ImGui::SameLine();
+  ImGui::BeginChild("content", ImVec2(0, 0));
+  ImGui::Indent(16);
+  const float cw = ImGui::GetContentRegionAvail().x - 16;
+  drawPathBar(cw);
+  ImGui::Dummy(ImVec2(0, 10));
+
+  if (current_tab == Tab::Games) {
+    if (games.empty())
+      ImGui::TextWrapped("No .gb or .gbc files found in that folder.");
+
+    const ImVec2 card(180, 230);
+    const float gap = 18.0f;
+    int cols = (int)((cw + gap) / (card.x + gap));
+    if (cols < 1) cols = 1;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+    for (int i = 0; i < (int)games.size(); i++) {
+      if (i % cols != 0) ImGui::SameLine();
+      if (drawGameCard(games[i], card))
+        launch_path = games[i].path;
+    }
+    ImGui::PopStyleVar();
+  } else {
+    ImGui::TextDisabled("%s: coming soon", labels[(int)current_tab]);
+  }
+  ImGui::Unindent(16);
+  ImGui::EndChild();
+
+  ImGui::End();
+}
+
+void UI_init(SDL_Window* window, SDL_Renderer* renderer) {
+  ui_renderer = renderer;
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ImGui::GetIO().IniFilename = nullptr;  
+  ApplyTheme(accent_color);
+  ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+  ImGui_ImplSDLRenderer3_Init(renderer);
+}
+
+void UI_ShutDown() {
+  if (ImGui::GetCurrentContext()) {
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+  }
+  ui_renderer = nullptr;
+}
+
+std::string UIRunLauncher() {
+  scanRoms();
+  while (true) {
+    SDL_Event e;
+    while (SDL_PollEvent(&e)) {
+      ImGui_ImplSDL3_ProcessEvent(&e);
+      if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+        return "";                          // window closed
+    }
+
+    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplSDL3_NewFrame();
+    ImGui::NewFrame();
+    DrawLauncherUI();
+    ImGui::Render();
+
+    SDL_SetRenderDrawColor(ui_renderer, 18, 18, 20, 255);
+    SDL_RenderClear(ui_renderer);
+    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), ui_renderer);
+    SDL_RenderPresent(ui_renderer);
+
+    if (!launch_path.empty()) {
+      const std::string path = launch_path;
+      launch_path.clear();
+      return path;                          // a game was clicked
+    }
+    SDL_Delay(16);   // ~60 fps, so we don't burn the CPU
+  }
+}
