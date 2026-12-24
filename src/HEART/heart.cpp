@@ -15,6 +15,10 @@
 #include <SDL3/SDL_pixels.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_surface.h>
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlrenderer3.h"
+
 #include <cstdio>
 #include <chrono>//provides tools for handling time, including durations (time intervals), time points (specific moments), and clocks (sources of time), which are used for measuring execution time, creating delays, and scheduling events
 #include <thread>//provide multithreading
@@ -52,6 +56,29 @@ static uint64_t total_dots = 0;//ever dot emulated so far
 static uint64_t paced_dot = 0;//dots the pacing code
 static std::chrono::steady_clock::time_point frame_deadline;
 static void coreSleepUntil(std::chrono::steady_clock::time_point target);
+
+static void ApplyTheme(ImVec4 accent) {
+  ImGuiStyle& s = ImGui::GetStyle();
+  ImVec4* c = s.Colors;
+
+  // shape: rounded like your mockup
+  s.WindowRounding = 14.0f;
+  s.FrameRounding  = 10.0f;
+  s.WindowBorderSize = 1.0f;
+  s.WindowPadding  = ImVec2(16, 16);
+
+  // dark base
+  c[ImGuiCol_WindowBg]      = ImVec4(0.07f, 0.07f, 0.08f, 0.96f);
+  c[ImGuiCol_Border]        = ImVec4(accent.x, accent.y, accent.z, 0.55f);
+  c[ImGuiCol_Text]          = ImVec4(0.95f, 0.95f, 0.95f, 1.0f);
+  c[ImGuiCol_TitleBg]       = ImVec4(0.10f, 0.10f, 0.11f, 1.0f);
+  c[ImGuiCol_TitleBgActive] = ImVec4(0.10f, 0.10f, 0.11f, 1.0f);
+
+  // buttons (dark, glow-colored on hover)
+  c[ImGuiCol_Button]        = ImVec4(0.14f, 0.14f, 0.15f, 1.0f);
+  c[ImGuiCol_ButtonHovered] = ImVec4(accent.x, accent.y, accent.z, 0.35f);
+  c[ImGuiCol_ButtonActive]  = ImVec4(accent.x, accent.y, accent.z, 0.60f);
+}
 
 int coreInit(int argc, char** argv){
   TCmdLineParser parser;
@@ -109,7 +136,11 @@ int coreInit(int argc, char** argv){
     return CORE_FAIL;
   }
   SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
-  
+  IMGUI_CHECKVERSION();
+  ImGui::CreateContext();
+  ApplyTheme(ImVec4(1.0f, 0.82f, 0.15f, 1.0f));
+  ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+  ImGui_ImplSDLRenderer3_Init(renderer);
   }
   //Memory Bus
   HwModel hw = parser.isModelSet() ? parser.getModel() 
@@ -159,6 +190,11 @@ void coreRun(){
 }
 
 void coreShutdown() {
+  if (ImGui::GetCurrentContext()) {
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+  }
   if (texture)
     SDL_DestroyTexture(texture);
   texture = nullptr;
@@ -210,7 +246,8 @@ void coreOnFrame() {
     return;
   }
   SDL_Event e;
-  while(SDL_PollEvent(&e)){
+  while (SDL_PollEvent(&e)) {
+    ImGui_ImplSDL3_ProcessEvent(&e);
     if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
       quit_req = true;
   }
@@ -229,6 +266,17 @@ void coreOnFrame() {
   SDL_UpdateTexture(texture, nullptr, PPU_FrameBuffer(), SCREEN_WIDTH * (int)sizeof(uint32_t));//for the PPU
   SDL_RenderClear(renderer);
   SDL_RenderTexture(renderer, texture, nullptr, nullptr);
+  ImGui_ImplSDLRenderer3_NewFrame();
+  ImGui_ImplSDL3_NewFrame();
+  ImGui::NewFrame();
+
+  ImGui::Begin("Hello");
+  ImGui::Button("Games");
+  ImGui::Text("It works, Noel!");
+  ImGui::End();
+
+  ImGui::Render();
+  ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
   SDL_RenderPresent(renderer);
   /*
     OLD CODE waited "one frame" after the END of the previous wait (frame_begin = now), so every

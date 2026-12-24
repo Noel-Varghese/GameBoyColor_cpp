@@ -53,9 +53,40 @@ static size_t RAMBytesFromCode(uint8_t code) {
 }
 
 static bool mapperSupported(CART_TYPE type) {
-  return type == NO_MBC || type == MBC1 || type == MBC2 || type == MBC3 || type == MBC5;
+  return type != POCKET_CAMERA && type != UNUSED;
 }
 
+static uint64_t host_now() {
+  time_t t = clock_fn();
+  return t > 0 ? (uint64_t)t:0;
+}
+
+static bool WriteFileAtomic(const std::string &path,
+                            const std::vector<uint8_t> &bytes) {
+  std::string temp = path + ".tmp";
+  bool ok;
+  {
+    std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+    ok = f.good();
+    if (ok && !bytes.empty()) {
+      f.write(reinterpret_cast<const char *>(bytes.data()),
+              (std::streamsize)bytes.size());
+      ok=f.good();
+    }
+    if (ok) {
+      f.flush();
+      ok = f.good();
+    }
+    f.close();
+    if (f.fail())
+      ok = false;
+  }
+  if (ok && std::rename(temp.c_str(), path.c_str()) != 0)
+    ok = false;
+  if (!ok)
+    std::remove(temp.c_str());
+  return ok;
+}
 
 static const uint8_t kNintendoLogo[48] = { //Nintendo logo
   0xCE,0xED,0x66,0x66,0xCC,0x0D,0x00,0x0B,0x03,0x73,0x00,0x83,0x00,0x0C,0x00,0x0D,
@@ -64,10 +95,8 @@ static const uint8_t kNintendoLogo[48] = { //Nintendo logo
 };
 
 bool Cartridge::load(const char* path){
-  loaded = false;
-  rom.clear();
   std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if(!file){
+  if (!file) {
     Log_ERROR("COULD NOT OPEN THE FILE");
     return false;
   }
@@ -80,70 +109,138 @@ bool Cartridge::load(const char* path){
   file.seekg(0, std::ios::beg);
   if(!file.read(reinterpret_cast<char*>(data.data()), size)){
     Log_ERROR("FAILED TO LOAD ROM");
-    rom.clear();
     return false;
   }
+  std::string sav = path;
+  size_t dot = sav.find_last_of('.');
+  size_t slash = sav.find_last_of("/\\");
+  if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
+    sav.resize(dot);
+  sav += ".sav";
+  if (!load_img(std::move(data), sav))
+    return false;
+  Log_INFO("ROM loaded: " + std::string(path) + " ( " + std::to_string((long long)size) + " bytes )");
+  return true;
+}
 
-  cartridge_type_info NewInfo = cart_type_data[data[0x0147]];//points to the Cartridge type
-
+bool Cartridge::load_img(std::vector<uint8_t> &&data,
+                         const std::string &sav_file) {
+  if (data.size() < 0x150 || data.size() > (size_t)MAX_CART_SIZE) {
+    Log_ERROR("INVALID ROM SIZE");
+    return false;
+  }
+  size_t hb = 0;
+  if (data.size() >= 0x8000) {
+    size_t cand = data.size() - 0x8000;
+    uint8_t t = data[cand + 0x0147];
+    if ((t == 0x0B || t == 0x0C || t == 0x0D) &&
+        std::memcmp(&data[cand + 0x0104], kNintendoLogo,
+                    sizeof(kNintendoLogo)) == 0)
+      hb = cand;
+    else if (data.size() > 0x8000 && (data[0x0147] == 0x0B || data[0x0147] == 0x0C || data[0x0147] == 0x0D) && std::memcmp(&data[0x0104], kNintendoLogo, sizeof(kNintendoLogo)) == 0) {
+      std::rotate(data.begin(), data.begin() + 0x8000, data.end());
+      hb = data.size() - 0x8000;
+      Log_INFO("MMM01 dump with the menu stored first: restored the hardware ROM order");
+    }
+  }
+  const uint8_t *h = data.data() + hb;
+  cartridge_type_info NewInfo = cart_type_data[h[0x0147]];
   if (!mapperSupported(NewInfo.type)) {
     char msg[96];
-    snprintf(msg, sizeof(msg), "unspported cartridge type %02X (%s)",
-             data[0x0142], NewInfo.readable_name);
-    Log_ERROR(std::string(msg) +
-              ": only ROM only, MBC1, MBC2, MBC3 and MBC5 are implemented");
+    snprintf(msg, sizeof(msg), "unsupported cartridge type %02X (%s)",
+             h[0x0147], NewInfo.readable_name);
+    Log_ERROR(std::string(msg) + (NewInfo.type == POCKET_CAMERA
+                  ? ": the Pocket Camera needs a camera sensor and is not implemented"
+                  : ": not an assigned cartridge type"));
     return false;
   }
-
-  if (std::memcmp(&data[0x0104], kNintendoLogo, sizeof(kNintendoLogo)) != 0)
+  if (std::memcmp(&h[0x0104], kNintendoLogo, sizeof(kNintendoLogo)) != 0)
     Log_WARN(
         "Nintendo logo in the header does not match (homebrew or damaged ROM)");
-  uint32_t fileBank =
+  if (NewInfo.type == MMM01 && hb == 0 && data.size() > 0x8000)
+    Log_WARN("MMM01 header found at the start of the ROM, not in its last 32 KiB. The menu will not boot correctly");
+  uint32_t filebank =
       std::max<uint32_t>(2, (uint32_t)((data.size() + 0x3FFF) / 0x4000));
   uint32_t NewRomBanks;
-  uint32_t declared = BanksFromROM_code(data[0x148]);
+  uint32_t declared = BanksFromROM_code(h[0x148]);
   if (declared != 0) {
     NewRomBanks = declared;
-    if (data[0x0148] >= 0x52)
-      Log_WARN("ROM size code " + std::to_string((int)data[0x0148]) +
+    if(h[0x0148] >= 0x52)
+      Log_WARN("ROM size code " + std::to_string((int)h[0x0148]) +
                " is not used by licensed cartridges");
-    if (declared != fileBank)
+    if(declared < filebank){
+      NewRomBanks = filebank;
+      Log_WARN("header says " + std::to_string(declared * 16) +
+               " KiB of ROM but the file holds " + std::to_string(filebank * 16) +
+               " KiB, using the file size");
+    } else if (declared > filebank) {
       Log_WARN("header says " + std::to_string(declared * 16) +
                " KiB of ROM but the file holds " +
-               std::to_string(fileBank * 16) + " KiB");
+               std::to_string(filebank * 16) + " KiB, the missing banks read as 0xFF");
+    }
   } else {
-    NewRomBanks = fileBank;
+    NewRomBanks = filebank;
     Log_WARN("unknown ROM size code in the header, using the file size instead");
   }
   size_t RAMbytes = 0;
-  if (NewInfo.type == MBC2) {
+  switch (NewInfo.type) {
+  case MBC2:
     RAMbytes = 512;
-  } else {
-    uint8_t code = data[0x0149];
+    break;
+  case MBC7:
+    RAMbytes = 256; 
+    break;
+  case MBC6:
+    RAMbytes = 0x8000; 
+    break;
+  case BANDAI_TAMA5:
+    RAMbytes = 32;
+    break;
+  default: {
+    uint8_t code = h[0x0149];
     bool valid = code <= 0x05;
     RAMbytes = valid ? RAMBytesFromCode(code) : 0;
-    if (code == 0)
-      Log_WARN("RAM size code 0x00 is not used by licensed cartridges, treating");
     if (!valid)
       Log_WARN("unknown RAM size code in the header");
-    if (NewInfo.has_ram && RAMbytes == 0) {
-      RAMbytes = 0;
-      Log_WARN("size code lists RAM but the cartridge type has none, ignoring the RAM");
-    }
+    if (NewInfo.has_ram && RAMbytes == 0)
+      Log_WARN("cartridge type lists RAM but the header RAM size is 0, no RAM is mapped");
+    if (!NewInfo.has_ram && RAMbytes != 0)
+      Log_WARN("header lists RAM but the cartridge type has none, mapping the RAM anyway");
+    break;
   }
-  if (loaded && info.has_battery && (DirtyRam || NewInfo.has_timer)) {
+  }
+  if (wants_save()) {
     if (!sav_ram()) {
       Log_ERROR("could not save the current cartridge, keeping it instead of "
-                "loading " +
-                std::string(path));
+                "loading the new one");
       return false;
     }
   }
-  rom.swap(data); // new cartridge replaces the old one
+  rom.swap(data);
+  loaded = false;
   info = NewInfo;
+  header_base = hb;
   romBanks = NewRomBanks;
   RomBankMask = pow2_cell(romBanks) - 1;
-  ram.assign(RAMbytes, 0);
+  mbc3_30 = info.type == MBC3 && (romBanks > 128 || RAMbytes > 0x8000);
+  mapper.reset();
+  ram.clear();
+  MapperConfig mc;
+  mc.rom = &rom;
+  mc.rom_banks = romBanks;
+  mc.ram_bytes = RAMbytes;
+  switch (info.type) {
+  case MMM01: mapper = make_mmm01(mc); break;
+  case HuC1: mapper = make_huc1(mc); break;
+  case HuC3: mapper = make_huc3(mc); break;
+  case MBC6: mapper = make_mbc6(mc); break;
+  case MBC7: mapper = make_mbc7(mc); break;
+  case BANDAI_TAMA5: mapper = make_tama5(mc); break;
+  default: break;
+  }
+  if (!mapper)
+    ram.assign(RAMbytes, 0);
+  ramTotal = mapper ? mapper->RamSize() : RAMbytes;
   ramBanks = RAMbytes ? (uint32_t)((RAMbytes + 0x1FFF) / 0x2000) : 0;
   RamBankMask = ramBanks ? pow2_cell(ramBanks) - 1 : 0;
   RomBank = 1;
@@ -163,23 +260,21 @@ bool Cartridge::load(const char* path){
     if (MBC1_multicart)
       Log_INFO("MBC1 multicart (MBC1M) detected");
   }
-  RamBank = 0;
+   RamBank = 0;
   RamEnabled = false;
   DirtyRam = false;
   latchPrev = 0xFF;
-  rtc = RTC();
-  rtc.last_update = (int64_t)clock_fn();
-  std::memset(rtc_latched, 0, sizeof(rtc_latched));
-  save_path = path;
-  size_t dot = save_path.find_last_of('.');
-  size_t slash = save_path.find_last_of("/\\");
-  if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
-    save_path.resize(dot);
-  save_path += ".sav";
+  RumbleOn = false;
+  rtc.reset();
+  has_clock = (info.type == MBC3 && info.has_timer) || info.type == HuC3 || info.type == BANDAI_TAMA5;
+  save_path = sav_file;
   loaded = true;
-  Log_INFO("ROM loaded: " + std::string(path) + " ( " +
-           std::to_string((long long)size) + " bytes )");
-  if (!SavesDisabled && info.has_battery && (!ram.empty() || info.has_timer))
+  if (mapper)
+    Log_INFO(std::string("mapper: ") + mapper->name());
+  else if (info.type == MBC3 && mbc3_30)
+    Log_INFO("mapper: MBC30");
+  if (!SavesDisabled && !save_path.empty() && info.has_battery &&
+      (mapper || !ram.empty() || info.has_timer))
     load_sav();
   return true;
 }
@@ -223,10 +318,13 @@ snprintf(buff, sizeof(buff), "RAM Size: %02X", RAM_Size());
   snprintf(buff, sizeof(buff), "Global_Checksum: %04X", Global_Checksum());
   Log_INFO(std::string(buff));
 
-  snprintf(buff, sizeof(buff), "ROM banks: %u, RAM: %u bytes", RomBank, (unsigned)ram.size());
+  snprintf(buff, sizeof(buff), "ROM banks: %u, RAM: %u bytes", romBanks,
+           (unsigned)ramTotal);
+  Log_INFO(std::string(buff));
   
   uint8_t sum=0;
-  for(int i = 0x0134;i <= 0x014C;i++) sum = sum - rom[i] - 1;
+  for (int i = 0x0134; i <= 0x014C; i++)
+    sum = sum - hdr(i) - 1;
   if(sum != Checksum()) Log_WARN("HEADER CHECKSUM DOES NOT MATCH, THIS ROM MAY BE CORRUPT");
 }
 
@@ -234,6 +332,10 @@ snprintf(buff, sizeof(buff), "RAM Size: %02X", RAM_Size());
 void Cartridge::write(uint16_t addr, uint8_t val){
   if (addr >= 0x8000)
     return;
+  if (mapper) {
+    mapper->writeReg(addr, val);
+    return;
+  }
   switch (info.type) {
   case MBC1:
     if (addr < 0x2000)
@@ -259,10 +361,10 @@ void Cartridge::write(uint16_t addr, uint8_t val){
     if (addr < 0x2000)
       RamEnabled = (val & 0x0F) == 0x0A;
     else if (addr < 0x4000) {
-      RomBank = val & 0x7F;
+      RomBank = val & (mbc3_30 ? 0xFF : 0x7F);
       if(RomBank == 0) RomBank = 1;
     } else if (addr < 0x6000)
-      RamBank = val;
+      RamBank = val & 0x0F;
     else {
       if (latchPrev == 0x00 && val == 0x01)
         RTC_latch();
@@ -273,7 +375,17 @@ void Cartridge::write(uint16_t addr, uint8_t val){
     if(addr < 0x2000) RamEnabled = (val & 0x0F) == 0x0A;
     else if(addr < 0x3000) RomBank = (uint16_t)((RomBank & 0x100) | val);
     else if(addr < 0x4000) RomBank = (uint16_t)((RomBank & 0x0FF) | ((val & 0x01) << 8));
-    else if(addr < 0x6000) RamBank = info.has_rumble ? (val & 0x07) : (val & 0x0F);
+    else if (addr < 0x6000) {
+      RamBank = info.has_rumble ? (val & 0x07) : (val & 0x0F);
+      if (info.has_rumble) { 
+        bool r = (val & 0x08) != 0;
+        if (r != RumbleOn) {
+          RumbleOn = r;
+          if (rumble_cb)
+            rumble_cb(r);
+        }
+      }
+    }
     break;
   default:break;
   }
@@ -281,7 +393,9 @@ void Cartridge::write(uint16_t addr, uint8_t val){
 
 
 uint8_t Cartridge::read(uint16_t address) const{
-  if(address >= 0x8000) return 0xFF;
+  if (address >= 0x8000)
+    return 0xFF;
+  if(mapper)return mapper->readRom(address);
   uint32_t bank;
   if (address < 0x4000) {
     bank = 0;
@@ -311,7 +425,7 @@ bool Cartridge::RAM_idx(uint16_t add, size_t& idx)const {
     bank = MBC1_mode ? MBC1_hi : 0;
   else if (info.type == MBC3 || info.type == MBC5)
     bank = RamBank;
-  else if (info.type == MBC3 && bank > 3)
+  if (info.type == MBC3 && !mbc3_30 && info.has_timer && bank > 3)
     return false;
   bank &= RamBankMask;
   size_t off = (size_t)bank * 0x2000 + (add - 0xA000);
@@ -326,6 +440,7 @@ bool Cartridge::RAM_idx(uint16_t add, size_t& idx)const {
 uint8_t Cartridge::read_ram(uint16_t address) const{
   if (address < 0xA000 || address > 0xBFFF)
     return 0xFF;
+  if(mapper)return mapper->readRam(address);
   if (info.type == MBC2) {
     if (!RamEnabled || ram.empty())
       return 0xFF;
@@ -333,8 +448,8 @@ uint8_t Cartridge::read_ram(uint16_t address) const{
   }
   if (!RamEnabled && info.type != NO_MBC)
     return 0xFF;
-  if (info.type == MBC3 && RamBank >= 0x08 && RamBank <= 0x0C) {
-    return info.has_timer ? RTC_read(RamBank) : 0xFF;
+  if (info.type == MBC3 && (RamBank & 0x08)) {
+    return (info.has_timer && RamBank <= 0x0C) ? RTC_read(RamBank) : 0xFF ;
   }
   size_t idx;
   return RAM_idx(address, idx) ? ram[idx] : 0xFF;
@@ -343,6 +458,10 @@ uint8_t Cartridge::read_ram(uint16_t address) const{
 void Cartridge::write_ram(uint16_t address, uint8_t value){
   if (address < 0xA000 || address > 0xBFFF)
     return;
+  if (mapper) {
+    mapper->writeRam(address, value);
+    return;
+  }
   if (info.type == MBC2) {
     if (!RamEnabled || ram.empty())
       return;
@@ -352,8 +471,8 @@ void Cartridge::write_ram(uint16_t address, uint8_t value){
   }
   if (!RamEnabled && info.type != NO_MBC)
     return;
-  if (info.type == MBC3 && RamBank >= 0x08 && RamBank <= 0x0C) {
-    if (info.has_timer)
+  if (info.type == MBC3 && (RamBank & 0x08)) {
+    if (info.has_timer && RamBank <= 0x0C)
       RTC_write(RamBank, value);
     return;
   }
@@ -366,65 +485,38 @@ void Cartridge::write_ram(uint16_t address, uint8_t value){
 
 
 // MBC real time clock
+void Cartridge::RTC_latch() { rtc.latch(); }
 
-uint64_t Cartridge::RTC_Total() const {
-  if (rtc.halt)
-    return rtc.sec;
-  int64_t now = (int64_t)clock_fn();
-  int64_t elapse = now - rtc.last_update;
-  return rtc.sec + (elapse > 0 ? (uint64_t)elapse : 0);
-}
-
-void Cartridge::RTC_latch() {
-  uint64_t total = RTC_Total();
-  uint64_t days = total / 86400;
-  bool carry = rtc.carry || days >= 512;
-  rtc_latched[0] = (uint8_t)(total % 60);
-  rtc_latched[1] = (uint8_t)((total / 60) % 60);
-  rtc_latched[2] = (uint8_t)((total / 3600) % 24);
-  rtc_latched[3] = (uint8_t)(days & 0xFF);
-  rtc_latched[4] = (uint8_t)(((days >> 8) & 0x01) | (rtc.halt ? 0x40 : 0) |
-                             (carry ? 0x80 : 0));
-  if (days >= 512)
-    rtc.carry = true;
-}
-
-uint8_t Cartridge::RTC_read(uint8_t reg) const {
-  return rtc_latched[reg - 0x08];
-}
+uint8_t Cartridge::RTC_read(uint8_t reg) const{ return rtc.readLatched((uint8_t)(reg - 0x08));}
 
 void Cartridge::RTC_write(uint8_t reg, uint8_t val) {
-  uint64_t total = RTC_Total();
-  uint64_t days = total / 86400;
-  uint64_t sec = total % 60;
-  uint64_t min = (total / 60) % 60;
-  uint64_t hrs = (total / 3600) % 24;
-  switch (reg) {
-  case 0x08:
-    sec = val % 60;
-    break;
-  case 0x09:
-    min = val % 60;
-    break;
-  case 0x0A:
-    hrs = val % 24;
-    break;
-  case 0x0B:
-    days = (days & 0x100) | val;
-    break;
-  case 0x0C:
-    days = (days & 0xFF) | ((uint64_t)(val & 0x01) << 8);
-    rtc.carry = (val & 0x80) != 0;
-    if (val & 0x40)
-      rtc.halt = true;
-    else if (rtc.halt)
-      rtc.halt = false;
-    break;
-  default:return;
-  }
-  rtc.sec = days * 86400 + hrs * 3600 + min * 60 + sec;
-  rtc.last_update = (int64_t)clock_fn();
+  rtc.write((uint8_t)(reg - 0x08), val);
   DirtyRam = true;
+}
+
+void Cartridge::tick_clk(uint32_t dots) {
+  if (!loaded)
+    return;
+  if (mapper)
+    mapper->tick(dots);
+  else if (info.type == MBC3 && info.has_timer)
+    rtc.tick(dots);
+}
+
+const char *Cartridge::MapperName() const {
+  if (!loaded)
+    return "none";
+  if (mapper)
+    return mapper->name();
+  switch (info.type) {
+  case NO_MBC: return "ROM only";
+  case MBC1: return MBC1_multicart ? "MBC1M" : "MBC1";
+  case MBC2: return "MBC2";
+  case MBC3: return mbc3_30 ? "MBC30" : "MBC3";
+  case MBC5: return "MBC5";
+  default:
+    return "unknown";
+  }
 }
 
 void Cartridge::load_sav() {
@@ -432,71 +524,67 @@ void Cartridge::load_sav() {
   if (!f)
     return;
   std::streamsize size = f.tellg();
+  if (size < 0)
+    return;
   f.seekg(0, std::ios::beg);
-  if ((size_t)size < ram.size()) {
+  std::vector<uint8_t> img((size_t)size);
+  if (size > 0 && !f.read(reinterpret_cast<char *>(img.data()), size)) {
+    Log_WARN("could not read the save file: " + save_path);
+    return;
+  }
+  if (mapper) {
+    if (!mapper->load_img(img, host_now())) {
+      Log_WARN("save file is smaller than the cartridge RAM, ignoring: " + save_path);
+      return;
+    }
+    Log_INFO("loaded save: " + save_path);
+    return;
+  }
+  if (img.size() < ram.size()) {
     Log_WARN("save file is smaller than the cartridge RAM, ignoring: " + save_path);
     return;
   }
-  if (!ram.empty())
-    f.read(reinterpret_cast<char *>(ram.data()), (std::streamsize)ram.size());
-  if (info.has_timer && (size_t)size >= ram.size() + 17) {
-    uint8_t foot[17];
-    f.read(reinterpret_cast<char *>(foot), 17);
-    uint64_t seconds = 0, stamp = 0;
-    for (int i = 0; i < 8; i++) {
-      seconds |= (uint64_t)foot[i] << (8 * i);
-      stamp |= (uint64_t)foot[8 + i] << (8 * i);
-    }
-    rtc.sec = seconds;
-    rtc.last_update = (int64_t)stamp;
-    rtc.halt = (foot[16] & 0x01) != 0;
-    rtc.carry = (foot[16] & 0x02) != 0;
+  std::copy(img.begin(), img.begin() + (std::ptrdiff_t)ram.size(), ram.begin());
+  if (info.has_timer && img.size() > ram.size()) {
+    if (!rtc.readFooter(img.data() + ram.size(), img.size() - ram.size(), host_now()))
+      Log_WARN("unrecognised clock data in the save file (" + std::to_string(img.size() - ram.size()) +
+               " bytes), the clock starts from zero");
   }
   Log_INFO("loaded save: " + save_path);
 }
 
 bool Cartridge::sav_ram() {
-  if (SavesDisabled || !loaded || !info.has_battery || (ram.empty() && !info.has_timer))
+  if (SavesDisabled || !loaded || save_path.empty() || !info.has_battery ||
+      (!mapper && ram.empty() && !info.has_timer))
     return true;
-  std::string temp = save_path + ".tmp";
-  bool ok;
-  {
-    std::ofstream f(temp, std::ios::binary | std::ios::trunc);
-    ok = f.good();
-    if (ok && !ram.empty()) {
-      f.write(reinterpret_cast<const char *>(ram.data()),
-              (std::streamsize)ram.size());
-      ok = f.good();
+  std::vector<uint8_t> img;
+  if (mapper) {
+    img = mapper->sav_img(host_now());
+  } else {
+    img = ram;
+    if (info.has_timer) {
+      uint8_t foot[MBC3RTC::FOOTER_SIZE];
+      rtc.writeFooter(foot, host_now());
+      img.insert(img.end(), foot, foot + sizeof(foot));
     }
-    if (ok && info.has_timer) {
-      uint8_t foot[17];
-      uint64_t sec = rtc.sec, stamp = (uint64_t)rtc.last_update;
-      for (int i = 0; i < 8; i++) {
-        foot[i] = (uint8_t)(sec >> (8 * i));
-        foot[8 + i] = (uint8_t)(stamp >> (8 * i)); }
-      foot[16] = (uint8_t)((rtc.halt ? 1 : 0) | (rtc.carry ? 2 : 0));
-      f.write(reinterpret_cast<const char*>(foot), 17);
-      ok = f.good();
-    }
-    if (ok) {
-      f.flush();
-      ok = f.good();
-    }
-    f.close();
-    if(f.fail())ok = false;
-    }
-    if (ok && std::rename(temp.c_str(), save_path.c_str()) != 0)
-      ok = false;
-    if (!ok) {
-      std::remove(temp.c_str());
-      return false;
-    }
-    DirtyRam = false;
-    return true;
+  }
+  if (!WriteFileAtomic(save_path, img))
+    return false;
+  DirtyRam = false;
+  if (mapper)
+    mapper->clearDirty();
+  return true;
+}
+
+void Cartridge::FlushSaves() {
+  if (!hasUnsaved())
+    return;
+  if (!sav_ram())
+    Log_WARN("could not write the save file " + save_path);
 }
 
 Cartridge::~Cartridge() {
-  if (!SavesDisabled && loaded && info.has_battery && (DirtyRam || info.has_timer)) {
+  if (wants_save()) {
     if (!sav_ram())
       std::fprintf(stderr, "could not write the save file %s\n", save_path.c_str()); 
   }
