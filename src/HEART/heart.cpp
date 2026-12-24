@@ -1,5 +1,6 @@
 #include "heart.h"
 #include "../UI/UI.h"
+#include "../UI/GameUI.h"
 #include "../Cartridge/Cartridge.h"
 #include "../CPU/CPU.h"
 #include "../Log/logger.h"
@@ -40,7 +41,8 @@ hece giving us 16742706
 static Cartridge cart;
 static SDL_Window* window = nullptr;
 static SDL_Renderer *renderer = nullptr;
-static SDL_Texture* texture = nullptr;
+static SDL_Texture *texture = nullptr;
+static std::string rom_path;
 static bool quit_req = false;
 static bool test_mode = false;
 static bool test_done = false;
@@ -73,10 +75,12 @@ static bool coreLoadRom(const std::string& path){
   MemoryBus_init(&cart, cgb);
   Timer_init();
   PPU_init(cgb, hwCGB);
+  APU_ShutDown();
   APU_init(hwCGB);
   Joypad_init();
   CPU_set_model(cgb ? GBModel::CGB : GBModel::DMG);
   CPU_init(&cart);
+  rom_path = path;
   return true;
 }
 
@@ -116,8 +120,9 @@ int coreInit(int argc, char** argv){
       Log_ERROR(std::string("SDL_Init failed!! : ")+SDL_GetError());
       return CORE_FAIL;
     }
-    window = SDL_CreateWindow("GBC", launcher_mode ? UI_LAUNCHER_W : SCREEN_WIDTH * SCALE,
-                              launcher_mode ? UI_LAUNCHER_H : SCREEN_HEIGHT * SCALE, 0);
+    int win_w = SCREEN_WIDTH * SCALE, win_h = SCREEN_HEIGHT * SCALE;  
+    if (launcher_mode) UI_LauncherSize(&win_w, &win_h);
+    window = SDL_CreateWindow("GBC", win_w, win_h, 0);
     if(!window){
       Log_ERROR(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
       coreShutdown();
@@ -150,6 +155,20 @@ int coreInit(int argc, char** argv){
   return CORE_OK;
 }
 
+static void coreGameWindow() {
+  SDL_SetWindowResizable(window, true);
+  SDL_SetWindowSize(window, SCREEN_WIDTH * SCALE, SCREEN_HEIGHT * SCALE + UI_MENU_H);
+  SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+}
+
+static void coreRestart() {
+  CPU_reset();
+  frame_cycle = 0;
+  total_dots = 0;
+  paced_dot = 0;
+  frame_deadline = std::chrono::steady_clock::now();
+}
+
 void coreRun() {
   if (launcher_mode) {
     while (true) {
@@ -158,14 +177,10 @@ void coreRun() {
       if (coreLoadRom(path)) break;             
       Log_ERROR("could not load " + path);      
     }
-    SDL_SetWindowSize(window, SCREEN_WIDTH * SCALE, SCREEN_HEIGHT * SCALE);
-    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
   }
-  CPU_reset();
-  frame_cycle = 0;
-  total_dots = 0;
-  paced_dot = 0;
-  frame_deadline = std::chrono::steady_clock::now();
+  if (!test_mode)
+    coreGameWindow();
+  coreRestart();
   while(!quit_req){
     if (!CPU_step()) {
       if (test_mode && !test_done) {
@@ -239,10 +254,25 @@ void coreOnFrame() {
     }
     return;
   }
-  SDL_Event e;
-  while (SDL_PollEvent(&e)) {
-    if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-      quit_req = true;
+  const GameUIResult ui = GameUI_frame(window, renderer, texture,
+                                       PPU_FrameBuffer(), cart, rom_path);
+  if (ui.quit) quit_req = true;
+
+  std::string next = ui.load;
+  if (ui.library) {   
+    int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;                   
+    UI_LauncherSize(&lw, &lh);                                    
+    SDL_SetWindowSize(window, lw, lh);                             
+    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    next = UIRunLauncher(true);
+    if (next.empty()) { quit_req = true; return; }
+    if (next == UI_RESUME) next.clear();
+    coreGameWindow();
+    frame_deadline = std::chrono::steady_clock::now();
+  }
+  if (!next.empty()) {
+    if (coreLoadRom(next)) { coreRestart(); return; }
+    Log_ERROR("could not load " + next);
   }
 
   const bool *keys = SDL_GetKeyboardState(nullptr);
@@ -255,18 +285,8 @@ void coreOnFrame() {
   if (keys[SDL_SCANCODE_L]) pressed |= JOY_B; // L
   if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; // RIGHT SHIFT
   if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; // BACKSPACE
-  Joypad_set(pressed); 
-  SDL_UpdateTexture(texture, nullptr, PPU_FrameBuffer(), SCREEN_WIDTH * (int)sizeof(uint32_t));//for the PPU
-  SDL_RenderClear(renderer);
-  SDL_RenderTexture(renderer, texture, nullptr, nullptr);
-  SDL_RenderPresent(renderer);
-  /*
-    OLD CODE waited "one frame" after the END of the previous wait (frame_begin = now), so every
-    tiny oversleep piled up and the game ran a bit slow. The audio was still made at the exact speed,
-    so the sound card slowly ran out of audio -> crackles and lag. Now we keep an ABSOLUTE deadline
-    and move it forward by exactly the amount of game time that was emulated (1 dot = 1953125/8192 ns).
-    Counting real emulated dots also fixes short frames (LCD turned off/on) being stretched to a full frame.
-   */
+  Joypad_set(ui.typing ? 0:pressed); 
+  
   const uint64_t dots_done = total_dots - paced_dot;
   paced_dot = total_dots;
   frame_deadline +=
