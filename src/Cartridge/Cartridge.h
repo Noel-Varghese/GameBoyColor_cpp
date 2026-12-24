@@ -93,6 +93,8 @@ public:
     return !SavesDisabled && ((mapper && mapper->dirty()) || DirtyRam);
   }
   void FlushSaves();
+  const std::string& SavePath() const { return save_path; } 
+  void Unload() { loaded = false; }  
   void SetTilt(float rght, float up) {
     if (mapper)
       mapper->set_tilt(rght, up);

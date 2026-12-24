@@ -2,7 +2,10 @@
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
+#include "AppState.h"
+#include "GameUI.h"
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
@@ -10,7 +13,8 @@
 #include <string>
 #include <vector>
 
-static SDL_Renderer* ui_renderer = nullptr;
+static SDL_Renderer *ui_renderer = nullptr;
+static SDL_Window* ui_window = nullptr;
 
 static ImVec4 accent_color = ImVec4(1.0f, 0.82f, 0.15f, 1.0f);
 
@@ -19,7 +23,9 @@ static ImU32 accentU32(float aleph) {
       ImVec4(accent_color.x, accent_color.y, accent_color.z, aleph));
 }
 
-static void ApplyTheme(ImVec4 accent) {
+static void ApplyTheme() {
+  accent_color = ImVec4(g_ui.accent[0], g_ui.accent[1], g_ui.accent[2], 1.0f);
+  const ImVec4 accent = accent_color;
   ImGuiStyle& s = ImGui::GetStyle();
   ImVec4* c = s.Colors;
 
@@ -39,7 +45,15 @@ static void ApplyTheme(ImVec4 accent) {
   // buttons (dark, glow-colored on hover)
   c[ImGuiCol_Button]        = ImVec4(0.14f, 0.14f, 0.15f, 1.0f);
   c[ImGuiCol_ButtonHovered] = ImVec4(accent.x, accent.y, accent.z, 0.35f);
-  c[ImGuiCol_ButtonActive]  = ImVec4(accent.x, accent.y, accent.z, 0.60f);
+  c[ImGuiCol_ButtonActive] = ImVec4(accent.x, accent.y, accent.z, 0.60f);
+
+  // menus, sliders, and combo boxes follows the accent
+  c[ImGuiCol_Header]        = c[ImGuiCol_ButtonHovered];
+  c[ImGuiCol_HeaderHovered] = c[ImGuiCol_ButtonHovered];
+  c[ImGuiCol_HeaderActive]  = c[ImGuiCol_ButtonActive];
+  c[ImGuiCol_CheckMark]     = accent;
+  c[ImGuiCol_SliderGrab]    = accent;
+  c[ImGuiCol_SliderGrabActive] = accent;
 }
 
 static void drawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
@@ -105,8 +119,11 @@ static void drawPathBar(float width){
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(pos, end, IM_COL32(24, 24, 27, 255), 12.0f);
   dl->AddRect(pos, end, accentU32(0.60f), 12.0f, 0, 1.5f);
-  dl->AddText(ImVec2(pos.x + 16, pos.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-              IM_COL32(235, 235, 235, 255), rom_dir.c_str());
+  dl->PushClipRect(pos, ImVec2(end.x - 12, end.y), true);
+  dl->AddText(
+      ImVec2(pos.x + 16, pos.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
+      IM_COL32(235, 235, 235, 255), rom_dir.c_str());
+  dl->PopClipRect();  
   ImGui::Dummy(ImVec2(width, h));   
 }
 
@@ -183,7 +200,13 @@ static void DrawLauncherUI() {
   ImGui::BeginChild("content", ImVec2(0, 0));
   ImGui::Indent(16);
   const float cw = ImGui::GetContentRegionAvail().x - 16;
-  drawPathBar(cw);
+  drawPathBar(cw - 250);                                    
+  ImGui::SameLine();                                        
+  if (ImGui::Button("File location", ImVec2(130, 42)))
+    Dialog_open(Pick::RomFolder, ui_window, rom_dir);      
+  ImGui::SameLine();                                       
+  if (ImGui::Button("Open ROM", ImVec2(100, 42)))           
+    Dialog_open(Pick::Rom, ui_window, rom_dir);
   ImGui::Dummy(ImVec2(0, 10));
 
   if (current_tab == Tab::Games) {
@@ -202,6 +225,17 @@ static void DrawLauncherUI() {
         launch_path = games[i].path;
     }
     ImGui::PopStyleVar();
+  }else if (current_tab == Tab::Settings) {                
+    ImGui::SetNextItemWidth(280);
+    if (ImGui::ColorPicker3("##glow", g_ui.accent, ImGuiColorEditFlags_NoSidePreview))
+      ApplyTheme();
+    if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();
+    if (ImGui::Button("Reset to yellow")) {
+      const UISetting def;
+      for (int i = 0; i < 3; i++) g_ui.accent[i] = def.accent[i];
+      ApplyTheme();
+      Setting_save();
+    }
   } else {
     ImGui::TextDisabled("%s: coming soon", labels[(int)current_tab]);
   }
@@ -213,10 +247,13 @@ static void DrawLauncherUI() {
 
 void UI_init(SDL_Window* window, SDL_Renderer* renderer) {
   ui_renderer = renderer;
+  ui_window = window;
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
-  ImGui::GetIO().IniFilename = nullptr;  
-  ApplyTheme(accent_color);
+  ImGui::GetIO().IniFilename = nullptr;
+  Setting_load();           
+  rom_dir = g_ui.rom_dir;    
+  ApplyTheme();              
   ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
   ImGui_ImplSDLRenderer3_Init(renderer);
 }
@@ -230,16 +267,25 @@ void UI_ShutDown() {
   ui_renderer = nullptr;
 }
 
-std::string UIRunLauncher() {
+std::string UIRunLauncher(bool canResume) {
   scanRoms();
   while (true) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       ImGui_ImplSDL3_ProcessEvent(&e);
       if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
-        return "";                          // window closed
+        return ""; // window closed
+      if (canResume &&e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)
+	return UI_RESUME;
     }
-
+    std::string picked;
+    const Pick what = Dialog_poll(picked);
+    if (what == Pick::Rom) launch_path = picked;
+    else if (what == Pick::RomFolder) {
+      rom_dir = g_ui.rom_dir = picked;
+      Setting_save();
+      scanRoms();
+    }
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -259,3 +305,13 @@ std::string UIRunLauncher() {
     SDL_Delay(16);   // ~60 fps, so we don't burn the CPU
   }
 }
+
+void UI_LauncherSize(int* w, int* h) {                                     
+  *w = UI_LAUNCHER_W;                                                       
+  *h = UI_LAUNCHER_H;                                                       
+  SDL_Rect r;                                                              
+  if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) {            
+    *w = std::max(640, std::min(UI_LAUNCHER_W, r.w * 90 / 100));           
+    *h = std::max(480, std::min(UI_LAUNCHER_H, r.h * 85 / 100));            
+  }                                                                         
+} 
