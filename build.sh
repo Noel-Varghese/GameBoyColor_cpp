@@ -41,6 +41,18 @@ if [ ${#SOURCES[@]} -eq 0 ]; then
   exit 1
 fi
 
+# Dear ImGui
+IMGUI="GUI/imgui"
+FLAGS="$FLAGS -I$IMGUI -I$IMGUI/backends"
+SOURCES+=(
+  "$IMGUI"/imgui.cpp
+  "$IMGUI"/imgui_draw.cpp
+  "$IMGUI"/imgui_tables.cpp
+  "$IMGUI"/imgui_widgets.cpp
+  "$IMGUI"/backends/imgui_impl_sdl3.cpp
+  "$IMGUI"/backends/imgui_impl_sdlrenderer3.cpp
+)
+
 echo "building ($MODE): ${#SOURCES[@]} source files"
 g++ $FLAGS "${SOURCES[@]}" $SDL_FLAGS -o "$OUT"
 echo "built ./$OUT"

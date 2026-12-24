@@ -1,10 +1,13 @@
 #ifndef CARTRIDGE_H
 #define CARTRIDGE_H
 
+#include <memory>
 #include <vector>
 #include <cstdint>
 #include <string>
 #include <ctime>
+#include "Mapper.h"
+#include "MBC3RTC.h"
 
 const int MAX_CART_SIZE = 8*1024*1024; //defining the max cartridge size can be either 1MB or 8MB
 //defining the Cartridge header
@@ -57,16 +60,20 @@ class Cartridge{
   bool DirtyRam = false;
   std::string save_path; //<rom name>.sav
 
-  struct RTC {
-    uint64_t sec = 0;//clock value of last update
-    uint64_t last_update = 0; // host time of last update
-    bool halt = false;
-    bool carry = false;
-  }rtc;
-
-  uint8_t rtc_latched[5] = {0, 0, 0, 0, 0};
+  MBC3RTC rtc;
   uint8_t latchPrev = 0xFF;
 
+  std::unique_ptr<Mapper> mapper;
+  size_t header_base;
+  bool mbc3_30 = false;
+  size_t ramTotal = 0;
+  bool RumbleOn = false;
+  bool has_clock = false;
+  void tick_clk(uint32_t dots);
+  void (*rumble_cb)(bool) = nullptr;
+
+  uint8_t hdr(size_t off) const { return rom[header_base + off]; }
+  bool wants_save() const { return !SavesDisabled && loaded && !save_path.empty() && info.has_battery && (DirtyRam || (mapper && mapper->dirty()) || info.has_timer); }
   uint64_t RTC_Total() const;
   void RTC_latch();
   uint8_t RTC_read(uint8_t reg) const;
@@ -76,7 +83,36 @@ class Cartridge{
 
 public:
   ~Cartridge();
-  bool sav_ram(); // writes the .sav file, true if it worked or there was nothing to save;
+  bool sav_ram(); // writes the .sav file, true if it worked or there was nothing to save
+  bool load_img(std::vector<uint8_t> &&data, const std::string &save_file = "");
+  void tick(uint32_t dots) {
+    if (has_clock)
+      tick_clk(dots);
+  }
+  bool hasUnsaved() const {
+    return !SavesDisabled && ((mapper && mapper->dirty()) || DirtyRam);
+  }
+  void FlushSaves();
+  void SetTilt(float rght, float up) {
+    if (mapper)
+      mapper->set_tilt(rght, up);
+  }
+  void setIR_ip(bool light) {
+    if (mapper)
+      mapper->set_ir_ip(light);
+  }
+  bool IR_op() const { return mapper && mapper->ir_op(); }
+  void SetToneCallback(void (*cb)(uint8_t)) {
+    if (mapper)
+      mapper->setToneCallback(cb);
+  }
+  bool rumble() const { return RumbleOn; }
+  void SetRumbleCallback(void (*cb)(bool)) { rumble_cb = cb; }
+  bool has_accelrometer() const { return loaded && info.has_accelerometer; }
+  CART_TYPE type() const { return info.type; }
+  const char* MapperName() const;
+  uint32_t RomBankCount() const { return romBanks; }
+  size_t ram_size() const { return ramTotal; }
   static void set_clock(time_t(*fn)());//lets the tests to replace the host clock
   void write(uint16_t addr, uint8_t val);
   uint8_t read(uint16_t address) const;
