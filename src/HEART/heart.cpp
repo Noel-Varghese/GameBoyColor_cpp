@@ -14,6 +14,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_oldnames.h>
 #include <SDL3/SDL_pixels.h>
 #include <SDL3/SDL_render.h>
 #include <SDL3/SDL_surface.h>
@@ -120,9 +121,10 @@ int coreInit(int argc, char** argv){
       Log_ERROR(std::string("SDL_Init failed!! : ")+SDL_GetError());
       return CORE_FAIL;
     }
-    int win_w = SCREEN_WIDTH * SCALE, win_h = SCREEN_HEIGHT * SCALE;  
-    if (launcher_mode) UI_LauncherSize(&win_w, &win_h);
-    window = SDL_CreateWindow("GBC", win_w, win_h, 0);
+    int win_w = SCREEN_WIDTH * SCALE, win_h = SCREEN_HEIGHT * SCALE;
+    if (launcher_mode)
+      UI_LauncherSize(&win_w, &win_h);
+    window = SDL_CreateWindow("GBC", win_w, win_h, SDL_WINDOW_RESIZABLE);
     if(!window){
       Log_ERROR(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
       coreShutdown();
@@ -155,8 +157,13 @@ int coreInit(int argc, char** argv){
   return CORE_OK;
 }
 
+static bool coreWindowIsNormal() {
+  return !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED));
+}
+
 static void coreGameWindow() {
   SDL_SetWindowResizable(window, true);
+  if(!coreWindowIsNormal())return;
   SDL_SetWindowSize(window, SCREEN_WIDTH * SCALE, SCREEN_HEIGHT * SCALE + UI_MENU_H);
   SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 }
@@ -254,16 +261,19 @@ void coreOnFrame() {
     }
     return;
   }
+  const auto frame_t0 = std::chrono::steady_clock::now();
   const GameUIResult ui = GameUI_frame(window, renderer, texture,
                                        PPU_FrameBuffer(), cart, rom_path);
   if (ui.quit) quit_req = true;
 
   std::string next = ui.load;
-  if (ui.library) {   
-    int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;                   
-    UI_LauncherSize(&lw, &lh);                                    
-    SDL_SetWindowSize(window, lw, lh);                             
-    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+  if (ui.library) {
+    if (coreWindowIsNormal()) {   
+      int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;   
+      UI_LauncherSize(&lw, &lh);   
+      SDL_SetWindowSize(window, lw, lh);   
+      SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);   
+    }
     next = UIRunLauncher(true);
     if (next.empty()) { quit_req = true; return; }
     if (next == UI_RESUME) next.clear();
@@ -275,6 +285,11 @@ void coreOnFrame() {
     Log_ERROR("could not load " + next);
   }
 
+  if (std::chrono::steady_clock::now() - frame_t0 > std::chrono::milliseconds(40)) {
+    APU_Rebuffer();   
+    frame_deadline = std::chrono::steady_clock::now(); 
+  }
+  
   const bool *keys = SDL_GetKeyboardState(nullptr);
   uint8_t pressed = 0;
   if (keys[SDL_SCANCODE_D]) pressed |= JOY_RIGHT;// D
