@@ -1,10 +1,13 @@
 #include "GameUI.h"
 #include "AppState.h"
+#include "UI.h"
+#include "../APU/APU.h"
 #include "../Cartridge/Cartridge.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 #include <SDL3/SDL.h>
+#include <cmath>
 #include <algorithm>
 #include <filesystem>
 
@@ -25,6 +28,18 @@ static void upload(SDL_Texture *tex, const uint32_t *in) {
 static void drawGame(SDL_Renderer *ren, SDL_Texture *tex, int top) {
   int ow = 0, oh = 0;
   SDL_GetRenderOutputSize(ren, &ow, &oh);
+  if (g_ui.scale != 0) {   
+    const float aw = (float)ow, ah = (float)(oh - top);  
+    SDL_FRect d;   
+    if (g_ui.scale == 2) {   
+      d = {0.0f, (float)top, aw, ah};  
+    } else {   
+      const float k = std::min(aw / W, ah / H);   
+      d = {(aw - W * k) / 2, top + (ah - H * k) / 2, W * k, H * k};   
+    }   
+    SDL_RenderTexture(ren, tex, nullptr, &d);   
+    return;   
+  }
   const int s = std::max(1, std::min(ow / W, (oh - top) / H));   
   const SDL_FRect dst = {(float)((ow - W * s) / 2), (float)(top + (oh - top - H * s) / 2),
                          (float)(W * s), (float)(H * s)};
@@ -70,7 +85,19 @@ static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
-    ImGui::SliderFloat("Brightness", &g_ui.bright, 0.5f, 1.5f, "%.2f");
+    if (ImGui::MenuItem("Fullscreen", "F11", UI_IsFullscreen(win))) UI_ToggleFullscreen(win);   
+    if (ImGui::BeginMenu("Scaling")) {   
+      const char* names[] = {"Sharp (whole steps)", "Fit (keeps the shape)", "Stretch (fills the screen)"}; 
+      for (int i = 0; i < 3; i++)   
+        if (ImGui::MenuItem(names[i], nullptr, g_ui.scale == i)) { g_ui.scale = i; Setting_save(); }
+      ImGui::EndMenu();  
+    }
+    ImGui::SetNextItemWidth(170);   
+    int bright_pct = (int)std::lround(g_ui.bright * 100.0f);   
+    if (ImGui::SliderInt("Brightness", &bright_pct, 50, 150, "%d%%")) g_ui.bright = bright_pct / 100.0f;   
+    if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();  
+    ImGui::SetNextItemWidth(170);  
+    if (ImGui::SliderInt("Volume", &g_ui.volume, 0, 100, "%d%%")) APU_SetVolume(g_ui.volume / 100.0f);  
     if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();
     ImGui::MenuItem("Shaders (to be added soon)", nullptr, false, false);
     ImGui::EndMenu();
@@ -85,6 +112,7 @@ GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
     ImGui_ImplSDL3_ProcessEvent(&e);
+    UI_HandleHotkeys(e, win);
     if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) out.quit = true;
   }
   std::string path;
@@ -98,8 +126,12 @@ GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
   ImGui_ImplSDLRenderer3_NewFrame();
   ImGui_ImplSDL3_NewFrame();
   ImGui::NewFrame();
-  const int top = (int)ImGui::GetFrameHeight();   // height of the menu bar
-  menuBar(win, cart, out);
+  const bool fs = UI_IsFullscreen(win);
+  const int top = fs ? 0 : (int)ImGui::GetFrameHeight();
+  const float mouse_y = ImGui::GetIO().MousePos.y;
+  const bool showMenu = !fs || (mouse_y >= 0 && mouse_y < 40) ||
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); 
+  if (showMenu) menuBar(win, cart, out);
   out.typing = ImGui::GetIO().WantTextInput;
   ImGui::Render();
 
