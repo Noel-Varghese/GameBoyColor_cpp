@@ -5,6 +5,8 @@ struct SDL_Window;
 struct UISetting {
   float accent[3] = {1.0f, 0.82f, 0.15f};
   float bright = 1.0f;
+  int scale = 0;
+  int volume = 100;
   std::string rom_dir = "src/ROM/games";
 };
 

@@ -116,6 +116,7 @@ static float cap_lft = 0.f, cap_rght = 0.f;//checks capacitor state
 static float charge_factor = 0.f;//capacitor charge and discharge
 
 static SDL_AudioStream *stream = nullptr; // audio output stream
+static float master_gain = 1.0f;                                       
 static uint32_t cur_rate = kSampleRate; // samples per emulated secon right now
 static bool aud_playing = false;//false while we r still filling in the cushion 
 static float avg_queued = 0.f;//smoothed queue size , cuz SDL drains the queu in big steps
@@ -376,8 +377,9 @@ void APU_init(bool cgb) {
     Log_WARN(std::string("could not open audio, running without sound") +
              SDL_GetError());
     return;
-  } 
-    Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
+  }
+  Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
+  SDL_SetAudioStreamGain(stream, master_gain);
 #if APU_DEBUG
   fprintf(stderr, "[APU] init: cgb=%d stream=%s\n", (int)cgb, stream ? "OK" : "NULL");
 #endif
@@ -747,4 +749,16 @@ void APU_write(uint16_t add, uint8_t value) {
     break;
   }
   recompute_mix();
+}
+
+void APU_SetVolume(float v) {
+  master_gain = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+  if (stream) SDL_SetAudioStreamGain(stream, master_gain);
+}
+
+
+void APU_Rebuffer() {
+  if (!stream) return;
+  SDL_PauseAudioStreamDevice(stream);
+  aud_playing = false;   
 }

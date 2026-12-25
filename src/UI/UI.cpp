@@ -7,6 +7,8 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
+#include <cstdio>   
+#include "../APU/APU.h"
 #include <cctype>
 #include <filesystem>
 #include <functional>
@@ -33,7 +35,16 @@ static void ApplyTheme() {
   s.WindowRounding = 14.0f;
   s.FrameRounding  = 10.0f;
   s.WindowBorderSize = 1.0f;
-  s.WindowPadding  = ImVec2(16, 16);
+  s.WindowPadding = ImVec2(16, 16);
+  s.ChildRounding     = 14.0f;   
+  s.PopupRounding     = 12.0f;   
+  s.GrabRounding      = 10.0f;   
+  s.ScrollbarRounding = 12.0f;
+  s.TabRounding       = 10.0f;   
+  s.PopupBorderSize   = 1.0f;    
+  s.FramePadding      = ImVec2(10, 3);  
+  s.ItemSpacing       = ImVec2(10, 6);   
+  s.GrabMinSize       = 16.0f;
 
   // dark base
   c[ImGuiCol_WindowBg]      = ImVec4(0.07f, 0.07f, 0.08f, 0.96f);
@@ -54,6 +65,15 @@ static void ApplyTheme() {
   c[ImGuiCol_CheckMark]     = accent;
   c[ImGuiCol_SliderGrab]    = accent;
   c[ImGuiCol_SliderGrabActive] = accent;
+  c[ImGuiCol_PopupBg]          = ImVec4(0.09f, 0.09f, 0.10f, 0.98f);   
+  c[ImGuiCol_MenuBarBg]        = ImVec4(0.08f, 0.08f, 0.09f, 1.0f);    
+  c[ImGuiCol_FrameBg]          = ImVec4(0.14f, 0.14f, 0.15f, 1.0f);    
+  c[ImGuiCol_FrameBgHovered]   = ImVec4(accent.x, accent.y, accent.z, 0.20f);   
+  c[ImGuiCol_FrameBgActive]    = ImVec4(accent.x, accent.y, accent.z, 0.35f);   
+  c[ImGuiCol_ScrollbarGrab]        = ImVec4(accent.x, accent.y, accent.z, 0.40f);   
+  c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(accent.x, accent.y, accent.z, 0.65f);   
+  c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(accent.x, accent.y, accent.z, 0.85f);   
+  c[ImGuiCol_Separator]        = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
 }
 
 static void drawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
@@ -119,7 +139,12 @@ static void drawPathBar(float width){
   ImDrawList* dl = ImGui::GetWindowDrawList();
   dl->AddRectFilled(pos, end, IM_COL32(24, 24, 27, 255), 12.0f);
   dl->AddRect(pos, end, accentU32(0.60f), 12.0f, 0, 1.5f);
-  dl->PushClipRect(pos, ImVec2(end.x - 12, end.y), true);
+  char count[32];
+  std::snprintf(count, sizeof(count), "%d game%s", (int)games.size(),
+                games.size() == 1 ? "" : "s");
+  const ImVec2 cs = ImGui::CalcTextSize(count);
+  dl->AddText(ImVec2(end.x - cs.x - 16, pos.y + (h - cs.y) * 0.5f), accentU32(0.95f), count); 
+  dl->PushClipRect(pos, ImVec2(end.x - cs.x - 28, end.y), true);
   dl->AddText(
       ImVec2(pos.x + 16, pos.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
       IM_COL32(235, 235, 235, 255), rom_dir.c_str());
@@ -167,13 +192,15 @@ static bool drawGameCard(const GameEntry& g, ImVec2 size){
 
 // screen
 static void DrawLauncherUI() {
-  ImGui::SetNextWindowPos(ImVec2(0, 0));
-  ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);   // square corners: it fills the window
+  const float margin = 14.0f;
+  const ImVec2 ds = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos(ImVec2(margin, margin));   
+  ImGui::SetNextWindowSize(ImVec2(ds.x - 2 * margin, ds.y - 2 * margin));   
+  drawGlow(ImGui::GetBackgroundDrawList(), ImVec2(margin, margin),   
+           ImVec2(ds.x - margin, ds.y - margin), 14.0f);
   ImGui::Begin("Launcher", nullptr,
                ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                ImGuiWindowFlags_NoSavedSettings);
-  ImGui::PopStyleVar();
 
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.09f, 0.10f, 1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
@@ -183,7 +210,7 @@ static void DrawLauncherUI() {
   ImGui::Text("GBC");
   ImGui::TextDisabled("Game Boy Color Emulator");
   ImGui::Dummy(ImVec2(0, 10));
-
+  
   const float bw = ImGui::GetContentRegionAvail().x - 16;   // button width
   const char* labels[] = { "Games", "Cheats", "Sav", "Shaders", "Settings" };
   for (int i = 0; i < 5; i++) {
@@ -200,15 +227,11 @@ static void DrawLauncherUI() {
   ImGui::BeginChild("content", ImVec2(0, 0));
   ImGui::Indent(16);
   const float cw = ImGui::GetContentRegionAvail().x - 16;
-  drawPathBar(cw - 250);                                    
+  drawPathBar(cw - 150);                                    
   ImGui::SameLine();                                        
   if (ImGui::Button("File location", ImVec2(130, 42)))
-    Dialog_open(Pick::RomFolder, ui_window, rom_dir);      
-  ImGui::SameLine();                                       
-  if (ImGui::Button("Open ROM", ImVec2(100, 42)))           
-    Dialog_open(Pick::Rom, ui_window, rom_dir);
+    Dialog_open(Pick::RomFolder, ui_window, rom_dir);
   ImGui::Dummy(ImVec2(0, 10));
-
   if (current_tab == Tab::Games) {
     if (games.empty())
       ImGui::TextWrapped("No .gb or .gbc files found in that folder.");
@@ -252,8 +275,9 @@ void UI_init(SDL_Window* window, SDL_Renderer* renderer) {
   ImGui::CreateContext();
   ImGui::GetIO().IniFilename = nullptr;
   Setting_load();           
-  rom_dir = g_ui.rom_dir;    
-  ApplyTheme();              
+  rom_dir = g_ui.rom_dir;
+  ApplyTheme();
+  APU_SetVolume(g_ui.volume / 100.0f);
   ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
   ImGui_ImplSDLRenderer3_Init(renderer);
 }
@@ -273,6 +297,7 @@ std::string UIRunLauncher(bool canResume) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
       ImGui_ImplSDL3_ProcessEvent(&e);
+      UI_HandleHotkeys(e, ui_window);
       if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
         return ""; // window closed
       if (canResume &&e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)
@@ -282,7 +307,7 @@ std::string UIRunLauncher(bool canResume) {
     const Pick what = Dialog_poll(picked);
     if (what == Pick::Rom) launch_path = picked;
     else if (what == Pick::RomFolder) {
-      rom_dir = g_ui.rom_dir = picked;
+      rom_dir = g_ui.rom_dir = std::filesystem::path(picked).parent_path().string();
       Setting_save();
       scanRoms();
     }
@@ -292,7 +317,7 @@ std::string UIRunLauncher(bool canResume) {
     DrawLauncherUI();
     ImGui::Render();
 
-    SDL_SetRenderDrawColor(ui_renderer, 18, 18, 20, 255);
+    SDL_SetRenderDrawColor(ui_renderer, 10, 10, 12, 255);
     SDL_RenderClear(ui_renderer);
     ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), ui_renderer);
     SDL_RenderPresent(ui_renderer);
@@ -306,12 +331,26 @@ std::string UIRunLauncher(bool canResume) {
   }
 }
 
-void UI_LauncherSize(int* w, int* h) {                                     
+void UI_LauncherSize(int* w, int* h) {                                      
   *w = UI_LAUNCHER_W;                                                       
   *h = UI_LAUNCHER_H;                                                       
-  SDL_Rect r;                                                              
-  if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) {            
-    *w = std::max(640, std::min(UI_LAUNCHER_W, r.w * 90 / 100));           
+  SDL_Rect r;                                                               
+  if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) { 
+    *w = std::max(640, std::min(UI_LAUNCHER_W, r.w * 90 / 100));            
     *h = std::max(480, std::min(UI_LAUNCHER_H, r.h * 85 / 100));            
   }                                                                         
-} 
+}                                                                           
+bool UI_IsFullscreen(SDL_Window* win) {                                      
+  return (SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) != 0;             
+}                                                                            
+void UI_ToggleFullscreen(SDL_Window* win) {                                  
+  SDL_SetWindowFullscreen(win, !UI_IsFullscreen(win));                       
+}
+
+bool UI_HandleHotkeys(const SDL_Event& e, SDL_Window* win) {                 
+  if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_F11) {   
+    UI_ToggleFullscreen(win);                                                
+    return true;                                                             
+  }                                                                         
+  return false;                                                              
+}                 
