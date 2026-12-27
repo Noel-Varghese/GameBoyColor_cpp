@@ -7,6 +7,7 @@ struct UISetting {
   float bright = 1.0f;
   int scale = 0;
   int volume = 100;
+  int shader = 0;
   std::string rom_dir = "src/ROM/games";
 };
 

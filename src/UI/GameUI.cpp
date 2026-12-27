@@ -5,7 +5,9 @@
 #include "../Cartridge/Cartridge.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
-#include "imgui_impl_sdlrenderer3.h"
+#include "imgui_impl_opengl3.h"
+#include "../Video/Video.h"
+#include "../Video/Shaders.h"
 #include <SDL3/SDL.h>
 #include <cmath>
 #include <algorithm>
@@ -15,19 +17,12 @@ namespace fs = std::filesystem;
 static constexpr int W = 160, H = 144;
 static std::string status;
 
-static void upload(SDL_Texture *tex, const uint32_t *in) {
-  static uint32_t out[W * H];
-  auto lit = [](int v) { return (uint32_t)std::min(255, (int)(v * g_ui.bright)); };
-  for (int i = 0; i < W * H; i++) {
-    int r = (in[i] >> 16) & 255, g = (in[i] >> 8) & 255, b = in[i] & 255;
-    out[i] = 0xFF000000u | (lit(r) << 16) | (lit(g) << 8) | lit(b);
-  }
-  SDL_UpdateTexture(tex, nullptr, out, W * (int)sizeof(uint32_t));
-}
-
-static void drawGame(SDL_Renderer *ren, SDL_Texture *tex, int top) {
+static void drawGame(SDL_Window* win, const uint32_t* pixels, int top) {
   int ow = 0, oh = 0;
-  SDL_GetRenderOutputSize(ren, &ow, &oh);
+  SDL_GetWindowSizeInPixels(win, &ow, &oh);
+  auto show = [&](const SDL_FRect& r) {
+    Video_drawGame(pixels, r.x, r.y, r.w, r.h, g_ui.shader, g_ui.bright);
+  };
   if (g_ui.scale != 0) {   
     const float aw = (float)ow, ah = (float)(oh - top);  
     SDL_FRect d;   
@@ -37,13 +32,13 @@ static void drawGame(SDL_Renderer *ren, SDL_Texture *tex, int top) {
       const float k = std::min(aw / W, ah / H);   
       d = {(aw - W * k) / 2, top + (ah - H * k) / 2, W * k, H * k};   
     }   
-    SDL_RenderTexture(ren, tex, nullptr, &d);   
+    show(d);   
     return;   
   }
   const int s = std::max(1, std::min(ow / W, (oh - top) / H));   
   const SDL_FRect dst = {(float)((ow - W * s) / 2), (float)(top + (oh - top - H * s) / 2),
                          (float)(W * s), (float)(H * s)};
-  SDL_RenderTexture(ren, tex, nullptr, &dst);
+  show(dst);
 }
 
 static void exportSave(Cartridge &cart, const std::string &to) {
@@ -99,15 +94,18 @@ static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
     ImGui::SetNextItemWidth(170);  
     if (ImGui::SliderInt("Volume", &g_ui.volume, 0, 100, "%d%%")) APU_SetVolume(g_ui.volume / 100.0f);  
     if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();
-    ImGui::MenuItem("Shaders (to be added soon)", nullptr, false, false);
+    if (ImGui::BeginMenu("Shaders")) {
+      for (int i = 0; i < SHADER_COUNT; i++)
+        if (ImGui::MenuItem(SHADER_NAMES[i], nullptr, g_ui.shader == i)) { g_ui.shader = i; Setting_save(); }
+      ImGui::EndMenu();
+    }
     ImGui::EndMenu();
   }
   if (!status.empty()) ImGui::TextDisabled("%s", status.c_str());
   ImGui::EndMainMenuBar();
 }
 
-GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
-                          const uint32_t* pixels, Cartridge& cart, const std::string& rom) {
+GameUIResult GameUI_frame(SDL_Window* win, const uint32_t* pixels, Cartridge& cart, const std::string& rom) {
   GameUIResult out;
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
@@ -123,7 +121,7 @@ GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
   default: break;
   }
 
-  ImGui_ImplSDLRenderer3_NewFrame();
+  ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplSDL3_NewFrame();
   ImGui::NewFrame();
   const bool fs = UI_IsFullscreen(win);
@@ -135,11 +133,9 @@ GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
   out.typing = ImGui::GetIO().WantTextInput;
   ImGui::Render();
 
-  upload(tex, pixels);
-  SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
-  SDL_RenderClear(ren);
-  drawGame(ren, tex, top);
-  ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), ren);
-  SDL_RenderPresent(ren);
+  Video_clear(0.0f, 0.0f, 0.0f);
+  drawGame(win, pixels, top);
+  ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+  SDL_GL_SwapWindow(win);
   return out;
 }
