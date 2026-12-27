@@ -4,6 +4,7 @@
 #include "../JOYPAD/JOYPAD.h"
 #include "../Cartridge/Cartridge.h"
 #include "../Memory/MemoryBus.h"
+#include "../STATE/StateStream.h"
 #include "../MODEL/Model.h"
 #include "../Log/logger.h"
 #include <cstdio>
@@ -56,6 +57,22 @@ void CPU_reset(){
   HaltBug = false;
   stopped = false;
   Log_INFO(std::string("CPU reset, model: ") + m.name);
+}
+
+void CPU_state(StateStream &s) {
+  s.io(registers.AF);
+  s.io(registers.BC);
+  s.io(registers.DE);
+  s.io(registers.HL);
+  s.io(registers.SP);
+  s.io(registers.PC);
+  s.io(current_opcode);
+  s.io(cb_opcode);
+  s.io(ime);
+  s.io(ime_delay, 0, 2);
+  s.io(halted);
+  s.io(HaltBug);
+  s.io(stopped);
 }
 
 [[maybe_unused]]static std::string trace_line(uint16_t PC){

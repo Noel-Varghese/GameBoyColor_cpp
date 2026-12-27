@@ -1,4 +1,5 @@
 #include "Mapper.h"
+#include "../STATE/StateStream.h"
 #include <cstring>
 #include <vector>
 
@@ -60,12 +61,38 @@ namespace {
          return 0xFF;
        return ram_[ram_idx(addr)];
      }
+    
      void writeRam(uint16_t addr, uint8_t val) override {
        if (!ram_enable_ || addr < 0xA000 || addr > 0xBFFF)
 	 return;
        ram_[ram_idx(addr)] = val;
        dirty_ = true;
      }
+    
+    void state(StateStream &s) override {
+       s.io(ram_);
+       s.io(flash_);
+       s.io(hidden_);
+       s.io(ram_enable_);
+       s.io(flash_enable_);
+       s.io(flash_we_);
+       s.io(ram_bank_a_);
+       s.io(ram_bank_b_);
+       s.io(bank_a_);
+       s.io(bank_b_);
+       s.io(flash_a_);
+       s.io(flash_b_);
+       s.io(s0_protect_);
+       s.ioEnum(mode_, Mode::ProgramHidden);
+       s.ioEnum(family_, Family::Hidden);
+       s.io(step_, 0, 2);
+       s.io(prog_active_);
+       s.io(prog_fresh_);
+       s.io(prog_page_, 0, FLASH_SIZE - 128);
+       s.io(prog_buf_);
+       s.io(prog_written_);
+    }
+    
      std::vector<uint8_t> sav_img(uint64_t) const override {
        std::vector<uint8_t> out(ram_);
        out.insert(out.end(), flash_.begin(), flash_.end());

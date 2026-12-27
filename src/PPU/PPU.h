@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <array>
+class StateStream;
 
 // const
 namespace ppu {
@@ -80,6 +81,7 @@ Mode	Name	Purpose
       return !hwCGB_ && (lcdFirstLine_ || dots_ < 4 || dots_ >= 80);
     }
     uint8_t statMode() const;
+    void state(StateStream &s);
     void OAM_bug(int kind, uint8_t *oam);
 
   private:
@@ -186,3 +188,4 @@ bool PPU_OAM_accessible(); // dedicated 160 byte memory region
 bool PPU_VRAM_writable();
 bool PPU_OAM_writable();
 void PPU_OAM_bug(int kind, uint8_t* oam);
+void PPU_state(StateStream &s);

@@ -1,4 +1,5 @@
 #include "Mapper.h"
+#include "../STATE/StateStream.h"
 
 namespace {
 
@@ -94,6 +95,17 @@ namespace {
 	sub_ -= 4194304u;
 	TickSec();
       }
+    }
+
+    void state(StateStream &s) override {
+      s.io(rom_bank_);
+      s.io(reg_, 0, 15);
+      s.io(regs_);
+      s.io(ram_);
+      s.io(page_);
+      s.io(timer_on_);
+      s.io(alarm_on_);
+      s.io(sub_, 0, 4194303);
     }
 
     std::vector<uint8_t> sav_img(uint64_t host_now) const override {

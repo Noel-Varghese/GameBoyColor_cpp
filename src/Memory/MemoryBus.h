@@ -4,6 +4,7 @@
 
 class Cartridge;
 class CheatManager;
+class StateStream;
 /*
   MemoryBus is the Game Boy's single 16-bit address space (0x0000 - 0xFFFF)
   Every Buyte the CPU and later the PPU, Timer, joypad etc reads or writes goes through here.
@@ -34,3 +35,4 @@ void MemoryBus_DMA_tick(uint8_t clock);
 uint16_t MemoryBus_SerialClockBit();
 void MemoryBus_SerialEdge();
 bool MemoryBus_SpeedSwitch();
+void MemoryBus_state(StateStream &s);

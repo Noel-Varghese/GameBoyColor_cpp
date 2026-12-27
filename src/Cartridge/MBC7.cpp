@@ -1,4 +1,5 @@
 #include "Mapper.h"
+#include "../STATE/StateStream.h"
 #include <cmath>
 
 namespace {
@@ -30,6 +31,22 @@ public:
     di_ = di;
     return changed;
   }
+
+  void state(StateStream &s) {
+    s.io(words_);
+    s.ioEnum(state_, State::Done);
+    s.io(cs_);
+    s.io(clk_);
+    s.io(di_);
+    s.io(do_);
+    s.io(write_enable_);
+    s.io(wral_);
+    s.io(bits_, 0, 16);
+    s.io(cmd_);
+    s.io(shift_);
+    s.io(addr_, 0, 127);
+  }
+  
   uint8_t byte(size_t i) const {
     return (uint8_t)(i & 1 ? words_[i >> 1] >> 8 : words_[i >> 1] & 0xFF);
   }
@@ -202,6 +219,16 @@ public:
   void set_tilt(float rght, float up) override {
     tilt_right_ = clamp1(rght);
     tilt_up_ = clamp1(up);
+  }
+
+  void state(StateStream &s) override {
+    eeprom_.state(s);
+    s.io(rom_bank_);
+    s.io(ram_en1_);
+    s.io(ram_en2_);
+    s.io(latch_ready_);
+    s.io(x_);
+    s.io(y_);
   }
 
   std::vector<uint8_t> sav_img(uint64_t) const override {

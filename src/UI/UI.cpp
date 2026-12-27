@@ -85,6 +85,11 @@ static void drawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
   }
 }
 
+ImU32 UI_Accent(float alpha) { return accentU32(alpha); }
+void UI_DrawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
+  drawGlow(dl, a, b, rounding);
+}
+
 struct GameEntry {
   std::string name;
   std::string path;
@@ -111,7 +116,7 @@ static void scanRoms() {
 
 // widgets
 
-enum class Tab { Games, Cheats, Sav, Shaders, Settings };
+enum class Tab { Games, Sav, Shaders, Settings };
 static Tab current_tab = Tab::Games;
 
 // A sidebar button. The active one gets a colored fill, border and glow.
@@ -212,8 +217,8 @@ static void DrawLauncherUI() {
   ImGui::Dummy(ImVec2(0, 10));
   
   const float bw = ImGui::GetContentRegionAvail().x - 16;   // button width
-  const char* labels[] = { "Games", "Cheats", "Sav", "Shaders", "Settings" };
-  for (int i = 0; i < 5; i++) {
+  const char* labels[] = { "Games", "Sav", "Shaders", "Settings" };
+  for (int i = 0; i < 4; i++) {
     if (sidebarButton(labels[i], (int)current_tab == i, bw))
       current_tab = (Tab)i;
     ImGui::Dummy(ImVec2(0, 4));
@@ -259,8 +264,6 @@ static void DrawLauncherUI() {
       ApplyTheme();
       Setting_save();
     }
-  }else if (current_tab == Tab::Cheats) { 
-    ImGui::TextWrapped("Cheats are saved per game: start one, then open Tools > Cheats."); 
   } else {
     ImGui::TextDisabled("%s: coming soon", labels[(int)current_tab]);
   }

@@ -1,6 +1,7 @@
 #include "GameUI.h"
 #include "AppState.h"
 #include "UI.h"
+#include "../HEART/speed.h"
 #include "../APU/APU.h"
 #include "../Cartridge/Cartridge.h"
 #include "CheatWin.h"
@@ -15,6 +16,40 @@
 namespace fs = std::filesystem;
 static constexpr int W = 160, H = 144;
 static std::string status;
+
+static std::string toast;
+static bool toast_error = false;
+static uint64_t toast_until = 0;
+
+static void showToast(const std::string &text, bool error = false) {
+  toast = text;
+  toast_error = error;
+  toast_until = SDL_GetTicks() + (error ? 5000 : 2500);
+}
+
+
+static void overlayLabel(const std::string &text, ImVec2 anchor, ImVec2 pivot, ImU32 border) {
+  ImDrawList *dl = ImGui::GetForegroundDrawList();
+  const float wrap = ImGui::GetIO().DisplaySize.x - 48.0f;
+  const ImVec2 ts = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
+  const ImVec2 pad(14, 8), size(ts.x + 2 * pad.x, ts.y + 2 * pad.y);
+  const ImVec2 a(anchor.x - size.x * pivot.x, anchor.y - size.y * pivot.y), b(a.x + size.x, a.y + size.y);
+  dl->AddRectFilled(a, b, IM_COL32(18, 18, 20, 235), 10.0f);
+  dl->AddRect(a, b, border, 10.0f, 0, 1.5f);
+  dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + pad.x, a.y + pad.y),
+              IM_COL32(240, 240, 240, 255), text.c_str(), nullptr, wrap);
+}
+
+
+static void drawOverlays(int speedPercent, bool menuShown) {
+  const ImVec2 ds = ImGui::GetIO().DisplaySize;
+  if (!menuShown && speedPercent != speed::kNormal) 
+    overlayLabel(speed::badge(speedPercent), ImVec2(ds.x - 10, 10), ImVec2(1.0f, 0.0f), UI_Accent(0.9f));
+  if (SDL_GetTicks() < toast_until)
+    overlayLabel(toast, ImVec2(ds.x * 0.5f, ds.y - 16), ImVec2(0.5f, 1.0f),
+                 toast_error ? IM_COL32(230, 90, 80, 255) : UI_Accent(0.9f));
+}
+
 static CheatWindow cheats_window;
 
 static void upload(SDL_Texture *tex, const uint32_t *in) {
@@ -70,7 +105,7 @@ static bool importSave(Cartridge& cart, const std::string& from) {
   return true;
 }
 
-static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
+static void menuBar(SDL_Window* win, Cartridge& cart, int speedPercent, GameUIResult& out) {
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
     if (ImGui::MenuItem("Open ROM...")) Dialog_open(Pick::Rom, win, g_ui.rom_dir);
@@ -83,6 +118,18 @@ static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Tools")) {
+    if (ImGui::MenuItem("Save state...")) StateMenu_open(StateMenuMode::Save);
+    if (ImGui::MenuItem("Load state...")) StateMenu_open(StateMenuMode::Load);
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Emulation Speed")) {
+      for (const speed::Option &o : speed::kOptions) {
+        if (ImGui::MenuItem(o.label, nullptr, speedPercent == o.percent) && speedPercent != o.percent) {
+          out.speed = o.percent;
+          showToast(std::string("Emulation speed ") + o.badge);
+        }
+      }
+      ImGui::EndMenu();
+    }
     if (ImGui::MenuItem("Cheats...", nullptr, cheats_window.isOpen())) cheats_window.toggle(); 
     ImGui::EndMenu();
   }
@@ -104,14 +151,21 @@ static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
     ImGui::MenuItem("Shaders (to be added soon)", nullptr, false, false);
     ImGui::EndMenu();
   }
-  if (!status.empty()) ImGui::TextDisabled("%s", status.c_str());
+  if (!status.empty())
+    ImGui::TextDisabled("%s", status.c_str());
+  const std::string current = std::string("Speed ") + speed::badge(speedPercent);
+  ImGui::SameLine();
+  ImGui::SetCursorScreenPos(ImVec2(ImGui::GetIO().DisplaySize.x - ImGui::CalcTextSize(current.c_str()).x - 14,
+                                   ImGui::GetCursorScreenPos().y));
+  if (speedPercent == speed::kNormal) ImGui::TextDisabled("%s", current.c_str());
+  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(UI_Accent(1.0f)), "%s", current.c_str());
   ImGui::EndMainMenuBar();
 }
 
 GameUIResult GameUI_frame(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex,
                           const uint32_t *pixels, Cartridge &cart,
                           CheatManager &cheats,
-                          const std::string& rom) {
+                          const std::string& rom, int speedPercent) {
   GameUIResult out;
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
@@ -127,16 +181,30 @@ GameUIResult GameUI_frame(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex,
   default: break;
   }
 
+  if (speedPercent > speed::kNormal && !StateMenu_isOpen() && out.load.empty()) {
+    constexpr uint64_t kDrawPeriod = 1000000000ull / 60;
+    static uint64_t next_draw = 0;
+    const uint64_t now = SDL_GetTicksNS();
+    if (now < next_draw) {
+      out.typing = ImGui::GetIO().WantTextInput;
+      return out;
+    }
+    next_draw = now > next_draw + kDrawPeriod ? now + kDrawPeriod : next_draw + kDrawPeriod;
+  }
+
   ImGui_ImplSDLRenderer3_NewFrame();
   ImGui_ImplSDL3_NewFrame();
   ImGui::NewFrame();
   const bool fs = UI_IsFullscreen(win);
   const int top = fs ? 0 : (int)ImGui::GetFrameHeight();
   const float mouse_y = ImGui::GetIO().MousePos.y;
-  const bool showMenu = !fs || (mouse_y >= 0 && mouse_y < 40) ||
-      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-  if (showMenu)
-    menuBar(win, cart, out);
+  const bool showMenu =
+      !fs || (mouse_y >= 0 && mouse_y < 40) ||
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
+                                      ImGuiPopupFlags_AnyPopupLevel);
+  if (showMenu) menuBar(win, cart, speedPercent, out);
+  out.state = StateMenu_draw(ren, cart, rom);
+  drawOverlays(speedPercent, showMenu);
   cheats_window.draw(cheats, std::filesystem::path(rom).stem().string()); 
   out.typing = ImGui::GetIO().WantTextInput || cheats_window.HasFocus();
   ImGui::Render();
@@ -149,3 +217,20 @@ GameUIResult GameUI_frame(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex,
   SDL_RenderPresent(ren);
   return out;
 }
+
+bool GameUI_paused() { return StateMenu_isOpen(); }
+
+void GameUI_stateResult(const StateRequest &request, bool ok, const std::string &message) {
+  showToast(message, !ok);
+  if (!ok || request.kind == StateRequest::Erase)
+    StateMenu_refresh(); 
+  else
+    StateMenu_close(); 
+}
+
+void GameUI_reset() {
+  StateMenu_close();
+  toast_until = 0;
+}
+
+void GameUI_shutdown() { StateMenu_shutdown(); }

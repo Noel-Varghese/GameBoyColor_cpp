@@ -5,6 +5,7 @@
 #include "../APU/APU.h"
 #include "../TIMER/timer.h"
 #include "../MODEL/Model.h"
+#include "../STATE/StateStream.h"
 #include "../CheatEngine/CheatManager.h"
 #include "MemoryBus.h"
 #include <cstdint>
@@ -523,4 +524,30 @@ bool MemoryBus_SpeedSwitch() {
     return false;
   IO[0x4D] = (uint8_t)((IO[0x4D] ^ 0x80) & 0x80);
   return true;
+}
+
+void MemoryBus_state(StateStream &s) {
+  s.io(VRAM);
+  s.io(WRAM);
+  s.io(OAM);
+  s.io(IO);
+  s.io(HRAM);
+  s.io(IE_REGISTER);
+  s.io(BG_pallete);
+  s.io(OBJECT_pallete);
+  s.io(VRAM_BANK, 0, 1);
+  s.io(WRAM_BANK, 1, 7);
+  s.io(DMA_running);
+  s.io(DMA_pos, 0, 0xA0);
+  s.io(DMA_src);
+  s.io(DMA_startup, 0, kDmaStartDelay);
+  s.io(DMA_pending);
+  s.io(DMA_clk_acc, 0, 3);
+  s.io(serial_active);
+  s.io(serial_bits, 0, 8);
+  s.io(SerialSent);
+  s.io(hdma_source);
+  s.io(hdma_destination);
+  s.io(hdma_remains);
+  s.io(hdma_IsActive);
 }

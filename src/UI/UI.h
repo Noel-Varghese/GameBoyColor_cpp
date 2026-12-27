@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include "imgui.h"
 
 struct SDL_Window;
 struct SDL_Renderer;
@@ -11,6 +12,8 @@ void UI_init(SDL_Window* win, SDL_Renderer* render);
 void UI_ShutDown();
 std::string UIRunLauncher(bool canResume = false);
 void UI_LauncherSize(int *w, int *h);
+ImU32 UI_Accent(float alpha);
+void UI_DrawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding);
 
 union SDL_Event;
 bool UI_IsFullscreen(SDL_Window* win);                       

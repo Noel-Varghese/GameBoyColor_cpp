@@ -2,6 +2,7 @@
 #include <cstdint>
 
 class CheatManager;
+class StateStream;
 
 //coreInit() return values
 enum CoreResult{
@@ -20,3 +21,4 @@ bool coreScreenShotArmed();
 void coreScreenShotTrigger();
 CheatManager &coreCheats();
 void coreOnFrame();//once per frame, it manages all the events, drawing, speed limiting
+void core_state(StateStream &s);

@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_audio.h>
 #include "../MODEL/Model.h"
+#include "../STATE/StateStream.h"
 #include <cmath>
 //#include <codecvt>
 #include <cstdint>
@@ -116,8 +117,15 @@ static float cap_lft = 0.f, cap_rght = 0.f;//checks capacitor state
 static float charge_factor = 0.f;//capacitor charge and discharge
 
 static SDL_AudioStream *stream = nullptr; // audio output stream
-static float master_gain = 1.0f;                                       
+static float master_gain = 1.0f;
 static uint32_t cur_rate = kSampleRate; // samples per emulated secon right now
+static int speed_percent = 100;
+static uint32_t base_rate() {
+  return kSampleRate * 100u / (uint32_t)speed_percent;
+}
+static int target_queue_bytes(){
+  return speed_percent < 100 ? kTargetQueueBytes * 2 : kTargetQueueBytes;
+}
 static bool aud_playing = false;//false while we r still filling in the cushion 
 static float avg_queued = 0.f;//smoothed queue size , cuz SDL drains the queu in big steps
 static uint32_t underruns = 0, drop = 0;//counters shown in the debug line
@@ -203,15 +211,14 @@ static void flush_audio(){
         queue += (int)sizeof(kSilence);
     }
     avg_queued += ((float)queue - avg_queued) * 0.05f;
-    float err =
-        ((float)kTargetQueueBytes - avg_queued) / (float)kTargetQueueBytes;
+    float err = ((float)target_queue_bytes() - avg_queued) / (float)target_queue_bytes();
     if (err > 1.f)
       err = 1.f;
     if (err < -1.f)
       err = -1.f;
     cur_rate = aud_playing
-                   ? (uint32_t)((float)kSampleRate * (1.f + err * kMaxRateSkew))
-                   : kSampleRate;
+      ? (uint32_t)((float)base_rate() * (1.f + err * kMaxRateSkew))
+      : base_rate();
     if (queue + chunk_bytes <= kMaxQueuedBytes) {
       if (!SDL_PutAudioStreamData(stream, out_buffer, chunk_bytes)) {
 	 Log_ERROR(std::string("Audio submission failed: ") + SDL_GetError());
@@ -220,7 +227,7 @@ static void flush_audio(){
     } else {
       drop++;
     }
-    if (!aud_playing && queue >= kTargetQueueBytes) {
+    if (!aud_playing && queue >= target_queue_bytes()) {
       SDL_ResumeAudioStreamDevice(stream);
       aud_playing = true;
       avg_queued = (float)queue;
@@ -355,7 +362,7 @@ void APU_init(bool cgb) {
   sum_lft = 0.f;
   sum_rght = 0.f;
   out_count = 0;
-  cur_rate = kSampleRate;
+  cur_rate = base_rate();
   aud_playing = false;
   avg_queued = (float)kTargetQueueBytes;
   underruns = 0;
@@ -761,4 +768,68 @@ void APU_Rebuffer() {
   if (!stream) return;
   SDL_PauseAudioStreamDevice(stream);
   aud_playing = false;   
+}
+
+
+void APU_SetSpeed(int percent) {
+  if (percent <= 0 || percent == speed_percent)
+    return;
+  speed_percent = percent;
+  cur_rate = base_rate();
+  APU_Discard();
+}
+
+void APU_Discard() {
+  out_count = 0;
+  if (!stream)
+    return;
+  SDL_PauseAudioStreamDevice(stream);
+  SDL_ClearAudioStream(stream);
+  aud_playing = false;
+}
+
+void APU_state(StateStream &s) {
+  s.io(power);
+  s.io(regs);
+  s.io(wave_RAM);
+  s.io(FrameStep, 0, 7);
+
+  for (SqChannel *c : {&sq1, &sq2}) {
+    s.io(c->enabled);
+    s.io(c->dac);
+    s.io(c->timer, 0, INT32_MAX);
+    s.io(c->duty_pos, 0, 7);
+    s.io(c->length);
+    s.io(c->volume, 0, 15);
+    s.io(c->env_timer);
+  }
+  s.io(wav.enabled);
+  s.io(wav.dac);
+  s.io(wav.timer, 0, INT32_MAX);
+  s.io(wav.pos, 0, 31);
+  s.io(wav.length);
+  s.io(wav.volume);
+  s.io(wav.env_timer);
+  s.io(noise.enabled);
+  s.io(noise.dac);
+  s.io(noise.timer, 0, INT32_MAX);
+  s.io(noise.LFSR);
+  s.io(noise.length);
+  s.io(noise.volume, 0, 15);
+  s.io(noise.env_timer);
+
+  s.io(wave_age);
+  s.io(sweepEnabled);
+  s.io(sweepTimer);
+  s.io(sweep_shadow);
+  s.io(sweep_negate_used);
+  s.io(digital);
+  s.io(mix_lft);
+  s.io(mix_rght);
+  s.io(sample_acc, 0, kCPUClock - 1);
+  s.io(sample_cycles);
+  s.io(sum_lft);
+  s.io(sum_rght);
+  s.io(cap_lft);
+  s.io(cap_rght);
 }

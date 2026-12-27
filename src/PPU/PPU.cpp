@@ -1,6 +1,7 @@
 #include "PPU.h"
 #include "../Memory/MemoryBus.h"
 #include "../MODEL/Model.h"
+#include "../STATE/StateStream.h"
 #include <algorithm> 
 #include <cstdint>
 #include <cstring>
@@ -737,6 +738,70 @@ void PPU::write(uint16_t addr, uint8_t val) {//controls and writes
   }
 }
 
+void PPU::state(StateStream &s) {
+  s.io(regs_.lcdc);
+  s.io(regs_.stat);
+  s.io(regs_.scy);
+  s.io(regs_.scx);
+  s.io(regs_.ly);
+  s.io(regs_.lyc);
+  s.io(regs_.bgp);
+  s.io(regs_.obp0);
+  s.io(regs_.obp1);
+  s.io(regs_.wy);
+  s.io(regs_.wx);
+  s.ioEnum(mode_, PPUMode::Drawing);
+  s.io(dots_, 0, kDotsPerLine - 1);
+  s.io(ly_, 0, kTotalLines - 1);
+  s.io(lycFlag_);
+  s.io(statLine);
+  s.io(windowLine_);
+  s.io(FrameReady_);
+  s.io(lcdFirstLine_);
+  s.io(hBlankIrqDot_, 0, kDotsPerLine);
+  s.io(hBlankIrq_);
+  s.io(mode3End_, 0, kDotsPerLine);
+  s.io(frame_);
+
+  
+  DmgPipe &p = pipe_;
+  s.io(p.x, 0, kWIDTH);
+  s.io(p.step, 0, kPipePushAt);
+  s.io(p.tileCol, 0, 255);
+  s.io(p.win);
+  s.io(p.winStarted);
+  s.io(p.wyOk);
+  s.io(p.firstFetch);
+  s.io(p.discard, 0, 255);
+  s.io(p.stall, 0, 1023);
+  s.io(p.popHold, 0, 255);
+  s.io(p.lastTile);
+  s.io(p.tile);
+  s.io(p.lo);
+  s.io(p.hi);
+  s.io(p.fifo);
+  s.io(p.head, 0, 1 << 20);
+  s.io(p.count, 0, 16);
+  s.io(p.nSpr, 0, kMaxSpritesPerLine);
+  s.io(p.sprX);
+  for (int &idx : p.sprIdx)
+    s.io(idx, 0, 39);
+  s.io(p.sprDone);
+  s.io(palOld_);
+  s.io(lcdcOut_);
+  s.io(lcdcOutNew_);
+  s.io(lcdcOutDelay_, 0, kLcdcOutDelay);
+  s.io(palGlitch_);
+  s.io(sprCol_);
+  s.io(sprAttr_);
+
+  if (s.loading()) { 
+    VRAM_[0] = MemoryBus_VRAM(0);
+    VRAM_[1] = MemoryBus_VRAM(1);
+    OAM_ = MemoryBus_OAM();
+  }
+}
+
 // free function wrappers
 //provides global interface functions for accessing the PPU instances.
 static PPU g_ppu;
@@ -747,6 +812,7 @@ void PPU_init(bool CGB, bool CGB_HW) {
   g_ppu.consumeFrameReady();
 }
 void PPU_tick(uint32_t dots) { g_ppu.tick(dots); }
+void PPU_state(StateStream &s) { g_ppu.state(s); }
 uint8_t PPU_read(uint16_t addr) { return g_ppu.read(addr); }
 void PPU_write(uint16_t addr, uint8_t val) { g_ppu.write(addr, val); }
 bool PPU_frame_ready() { return g_ppu.consumeFrameReady(); }
