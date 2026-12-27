@@ -70,6 +70,10 @@ public:
   bool load_img(const std::vector<uint8_t> &img, uint64_t) override {
     return restoreRam(hr_.ram_, img);
   }
+  void cheatRam(uint32_t bank, uint16_t addr, uint8_t val) override {
+    size_t i;
+    if (hr_.idx(addr, bank, i) && hr_.ram_[i] != val) { hr_.ram_[i] = val; dirty_ = true; }
+  }
 
 private:
   HudsonRam hr_;
@@ -192,6 +196,10 @@ public:
       sub_ = (uint32_t)((elapsed % 60) * (MINUTE_DOTS / 60));
     }
     return true;
+  }
+  void cheatRam(uint32_t bank, uint16_t addr, uint8_t val) override {
+    size_t i;
+    if (hr_.idx(addr, bank, i) && hr_.ram_[i] != val) { hr_.ram_[i] = val; dirty_ = true; }
   }
 
 private:

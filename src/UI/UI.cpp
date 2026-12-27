@@ -259,6 +259,8 @@ static void DrawLauncherUI() {
       ApplyTheme();
       Setting_save();
     }
+  }else if (current_tab == Tab::Cheats) { 
+    ImGui::TextWrapped("Cheats are saved per game: start one, then open Tools > Cheats."); 
   } else {
     ImGui::TextDisabled("%s: coming soon", labels[(int)current_tab]);
   }
@@ -307,7 +309,7 @@ std::string UIRunLauncher(bool canResume) {
     const Pick what = Dialog_poll(picked);
     if (what == Pick::Rom) launch_path = picked;
     else if (what == Pick::RomFolder) {
-      rom_dir = g_ui.rom_dir = std::filesystem::path(picked).parent_path().string();
+      rom_dir = g_ui.rom_dir = std::filesystem::path(picked).string();
       Setting_save();
       scanRoms();
     }

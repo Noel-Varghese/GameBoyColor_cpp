@@ -23,6 +23,7 @@ public:
   virtual void writeReg(uint16_t addr, uint8_t val) = 0;
   virtual uint8_t readRam(uint16_t addr) const = 0;
   virtual void writeRam(uint16_t addr, uint8_t v) = 0;
+  virtual void cheatRam(uint32_t, uint16_t, uint8_t) {}
 
   virtual void tick(uint32_t dots) { (void)dots; }
   virtual std::vector<uint8_t> sav_img(uint64_t HostNow) const = 0;

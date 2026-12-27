@@ -3,6 +3,7 @@
 #include "UI.h"
 #include "../APU/APU.h"
 #include "../Cartridge/Cartridge.h"
+#include "CheatWin.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
@@ -14,6 +15,7 @@
 namespace fs = std::filesystem;
 static constexpr int W = 160, H = 144;
 static std::string status;
+static CheatWindow cheats_window;
 
 static void upload(SDL_Texture *tex, const uint32_t *in) {
   static uint32_t out[W * H];
@@ -81,7 +83,7 @@ static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("Tools")) {
-    ImGui::MenuItem("Cheats (to be added soon)", nullptr, false, false);
+    if (ImGui::MenuItem("Cheats...", nullptr, cheats_window.isOpen())) cheats_window.toggle(); 
     ImGui::EndMenu();
   }
   if (ImGui::BeginMenu("View")) {
@@ -106,8 +108,10 @@ static void menuBar(SDL_Window* win, Cartridge& cart, GameUIResult& out) {
   ImGui::EndMainMenuBar();
 }
 
-GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
-                          const uint32_t* pixels, Cartridge& cart, const std::string& rom) {
+GameUIResult GameUI_frame(SDL_Window *win, SDL_Renderer *ren, SDL_Texture *tex,
+                          const uint32_t *pixels, Cartridge &cart,
+                          CheatManager &cheats,
+                          const std::string& rom) {
   GameUIResult out;
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
@@ -130,9 +134,11 @@ GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
   const int top = fs ? 0 : (int)ImGui::GetFrameHeight();
   const float mouse_y = ImGui::GetIO().MousePos.y;
   const bool showMenu = !fs || (mouse_y >= 0 && mouse_y < 40) ||
-      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); 
-  if (showMenu) menuBar(win, cart, out);
-  out.typing = ImGui::GetIO().WantTextInput;
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+  if (showMenu)
+    menuBar(win, cart, out);
+  cheats_window.draw(cheats, std::filesystem::path(rom).stem().string()); 
+  out.typing = ImGui::GetIO().WantTextInput || cheats_window.HasFocus();
   ImGui::Render();
 
   upload(tex, pixels);

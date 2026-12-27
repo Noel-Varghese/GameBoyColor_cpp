@@ -483,6 +483,22 @@ void Cartridge::write_ram(uint16_t address, uint8_t value){
   }
 }
 
+void Cartridge::cheat_ram(uint32_t bank, uint16_t add, uint8_t val) {
+  if (add < 0xA000 || add > 0xBFFF) return;
+  if (mapper) { mapper->cheatRam(bank, add, val); return; }
+  if (ram.empty()) return;
+  size_t idx;
+  if (info.type == MBC2) {
+    idx = add & 0x1FF;
+    val &= 0x0F;
+  } else {
+    idx = ((size_t)(bank & RamBankMask) * 0x2000 + (add - 0xA000)) % ram.size();
+  }
+  if (ram[idx] != val) {
+    ram[idx] = val;
+    DirtyRam = true;
+  }
+}
 
 // MBC real time clock
 void Cartridge::RTC_latch() { rtc.latch(); }

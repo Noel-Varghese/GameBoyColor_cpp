@@ -5,6 +5,7 @@ struct SDL_Window;
 struct SDL_Renderer;
 struct SDL_Texture;
 class Cartridge;
+class CheatManager;
 
 constexpr int UI_MENU_H = 24;
 
@@ -16,4 +17,4 @@ struct GameUIResult {
 };
 
 GameUIResult GameUI_frame(SDL_Window* win, SDL_Renderer* ren, SDL_Texture* tex,
-                          const uint32_t* pixels, Cartridge& cart, const std::string& rom);
+                          const uint32_t* pixels, Cartridge& cart, CheatManager& cheats, const std::string& rom);

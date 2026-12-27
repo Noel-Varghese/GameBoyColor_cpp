@@ -3,6 +3,7 @@
 #include <string>
 
 class Cartridge;
+class CheatManager;
 /*
   MemoryBus is the Game Boy's single 16-bit address space (0x0000 - 0xFFFF)
   Every Buyte the CPU and later the PPU, Timer, joypad etc reads or writes goes through here.
@@ -12,6 +13,9 @@ class Cartridge;
 void MemoryBus_init(Cartridge* cart, bool CGB);
 uint8_t MemoryBus_read(uint16_t address);
 void MemoryBus_write(uint16_t address, uint8_t value);
+
+void MemoryBus_set_cheats(const CheatManager *cheats); 
+void MemoryBus_apply_ram_cheats();
 
 bool MemoryBusCGB_Mode();
 void MemoryBusRequestInterrupt(uint8_t bit);

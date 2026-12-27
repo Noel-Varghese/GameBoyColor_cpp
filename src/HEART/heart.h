@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+class CheatManager;
+
 //coreInit() return values
 enum CoreResult{
   CORE_FAIL = -1,//if something goes wrong it exits with an error
@@ -16,4 +18,5 @@ void coreTestFinished(int code);
 int coreExitCode();
 bool coreScreenShotArmed();
 void coreScreenShotTrigger();
+CheatManager &coreCheats();
 void coreOnFrame();//once per frame, it manages all the events, drawing, speed limiting

@@ -119,7 +119,8 @@ public:
   void write(uint16_t addr, uint8_t val);
   uint8_t read(uint16_t address) const;
   uint8_t read_ram(uint16_t address) const;
-  void write_ram(uint16_t address,uint8_t value);
+  void write_ram(uint16_t address, uint8_t value);
+  void cheat_ram(uint32_t bank, uint16_t add, uint8_t val);
   void print_info();
   bool load(const char *path);
   void DisableSaves(bool on){ SavesDisabled = on;}

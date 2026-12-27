@@ -84,7 +84,12 @@ namespace {
 	s0_protect_ = (img[RAM_SIZE + FLASH_SIZE + HIDDEN_SIZE] & 1) != 0;
       return true;
     }
-
+    
+    void cheatRam(uint32_t, uint16_t addr, uint8_t val) override {
+      if (addr < 0xA000 || addr > 0xBFFF) return;
+      const size_t i = ram_idx(addr);
+      if (ram_[i] != val) { ram_[i] = val; dirty_ = true; }
+    }
   private:
     enum class Mode { Read, Id, Status, HiddenRead, Program, ProgramHidden };
     enum class Family { None, Erase, Protect, Hidden };

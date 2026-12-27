@@ -71,7 +71,13 @@ public:
     dirty_ = true;
   }
   std::vector<uint8_t> sav_img(uint64_t) const override { return ram_; }
-  bool load_img(const std::vector<uint8_t> &img, uint64_t) override { return restoreRam(ram_, img); }
+  bool load_img(const std::vector<uint8_t> &img, uint64_t) override {
+    return restoreRam(ram_, img);
+  }
+  void cheatRam(uint32_t, uint16_t addr, uint8_t val) override {
+    size_t i;
+    if (ram_idx(addr, i) && ram_[i] != val) { ram_[i] = val; dirty_ = true; }
+  }
 
 private:
   

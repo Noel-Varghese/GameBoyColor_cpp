@@ -11,6 +11,7 @@
 #include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include "../MODEL/Model.h"
+#include "../CheatEngine/CheatManager.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
@@ -40,6 +41,7 @@ hece giving us 16742706
 //---->hence gameBoy runs at 59.73 fps
 
 static Cartridge cart;
+static CheatManager cheats;
 static SDL_Window* window = nullptr;
 static SDL_Renderer *renderer = nullptr;
 static SDL_Texture *texture = nullptr;
@@ -74,6 +76,11 @@ static bool coreLoadRom(const std::string& path){
   const bool cgb = hwCGB && cart.is_cgb();
   Log_INFO(std::string("console model: ") + ModelGet().name + (hwCGB && !cgb ? " (DMG compat mode)" : ""));
   MemoryBus_init(&cart, cgb);
+  MemoryBus_set_cheats(&cheats);
+  if (test_mode)
+    cheats.clear();
+  else
+    cheats.load(CheatManager::path_for_rom(path));
   Timer_init();
   PPU_init(cgb, hwCGB);
   APU_ShutDown();
@@ -203,7 +210,8 @@ void coreRun() {
     }
     bool vblank = PPU_frame_ready();
     if(vblank || frame_cycle >= CYCLES_PER_FRAME){
-      frame_cycle = 0;//keep the leftover cycles
+      frame_cycle = 0; // keep the leftover cycles
+      MemoryBus_apply_ram_cheats();
       coreOnFrame();
     }
   }
@@ -249,7 +257,9 @@ void coreTestFinished(int code) {
   quit_req = true;
 }
 
-int coreExitCode(){ return exit_code; }
+int coreExitCode() { return exit_code; }
+
+CheatManager &coreCheats() { return cheats; }
 
 void coreOnFrame() {
   if (test_mode) {
@@ -263,7 +273,7 @@ void coreOnFrame() {
   }
   const auto frame_t0 = std::chrono::steady_clock::now();
   const GameUIResult ui = GameUI_frame(window, renderer, texture,
-                                       PPU_FrameBuffer(), cart, rom_path);
+                                       PPU_FrameBuffer(), cart, cheats, rom_path);
   if (ui.quit) quit_req = true;
 
   std::string next = ui.load;
