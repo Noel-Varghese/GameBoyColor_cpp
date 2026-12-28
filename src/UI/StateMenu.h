@@ -1,7 +1,6 @@
 #pragma once
 #include <string>
 
-struct SDL_Renderer;
 class Cartridge;
 
 // The "Save state / Load state" window: a grid of slots with previews.
@@ -19,5 +18,5 @@ void StateMenu_open(StateMenuMode mode);
 void StateMenu_close();
 bool StateMenu_isOpen();
 void StateMenu_refresh(); // slot files changed, read them again
-StateRequest StateMenu_draw(SDL_Renderer *ren, Cartridge &cart, const std::string &rom);
+StateRequest StateMenu_draw(Cartridge &cart, const std::string &rom);
 void StateMenu_shutdown(); // frees the preview textures

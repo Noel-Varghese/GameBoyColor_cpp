@@ -2,6 +2,7 @@
 #include "AppState.h"
 #include "UI.h"
 #include "../Cartridge/Cartridge.h"
+#include "../Video/Video.h"
 #include "../STATE/SaveState.h"
 #include "imgui.h"
 #include <SDL3/SDL.h>
@@ -23,7 +24,7 @@ constexpr float kCardRounding = 12.0f;
 
 struct Card {
   savestate::SlotInfo info;
-  SDL_Texture *preview = nullptr;
+  unsigned preview = 0;
 };
 
 bool open_ = false;
@@ -36,23 +37,18 @@ StateRequest confirm;
 void freeCards() {
   for (Card &c : cards)
     if (c.preview)
-      SDL_DestroyTexture(c.preview);
+      Video_deleteImage(c.preview);
   cards.clear();
 }
 
-void readCards(SDL_Renderer *ren, Cartridge &cart, const std::string &rom) {
+void readCards(Cartridge &cart, const std::string &rom) {
   freeCards();
   for (int slot = 1; slot <= savestate::kSlotCount; slot++) {
     Card c;
     c.info = savestate::inspect(cart, rom, slot);
     if (!c.info.thumbnail.empty()) {
-      c.preview = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC,
-                                    savestate::kThumbW, savestate::kThumbH);
-      if (c.preview) {
-        SDL_UpdateTexture(c.preview, nullptr, c.info.thumbnail.data(),
-                          savestate::kThumbW * (int)sizeof(uint32_t));
-        SDL_SetTextureScaleMode(c.preview, SDL_SCALEMODE_NEAREST);
-      }
+      c.preview = Video_createImage(c.info.thumbnail.data(), savestate::kThumbW,
+                                    savestate::kThumbH);
     }
     cards.push_back(std::move(c));
   }
@@ -298,7 +294,7 @@ bool StateMenu_isOpen() { return open_ && !closing; }
 
 void StateMenu_refresh() { stale = true; }
 
-StateRequest StateMenu_draw(SDL_Renderer *ren, Cartridge &cart, const std::string &rom) {
+StateRequest StateMenu_draw(Cartridge &cart, const std::string &rom) {
   StateRequest request;
   if (!open_) {
     if (!cards.empty())
@@ -321,7 +317,7 @@ StateRequest StateMenu_draw(SDL_Renderer *ren, Cartridge &cart, const std::strin
       ImGui::CloseCurrentPopup();
     } else {
       if (stale)
-        readCards(ren, cart, rom);
+        readCards(cart, rom);
       drawHeader(cart, rom);
       drawGrid(request);
       const bool confirming = confirm.kind != StateRequest::None;

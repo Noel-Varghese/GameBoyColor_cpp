@@ -1,5 +1,6 @@
 #include "heart.h"
 #include "../UI/UI.h"
+#include "../Video/Video.h"
 #include "../UI/GameUI.h"
 #include "../Cartridge/Cartridge.h"
 #include "../CPU/CPU.h"
@@ -46,8 +47,6 @@ hece giving us 16742706
 static Cartridge cart;
 static CheatManager cheats;
 static SDL_Window* window = nullptr;
-static SDL_Renderer *renderer = nullptr;
-static SDL_Texture *texture = nullptr;
 static std::string rom_path;
 static bool quit_req = false;
 static bool test_mode = false;
@@ -135,29 +134,21 @@ int coreInit(int argc, char** argv){
     int win_w = SCREEN_WIDTH * SCALE, win_h = SCREEN_HEIGHT * SCALE;
     if (launcher_mode)
       UI_LauncherSize(&win_w, &win_h);
-    window = SDL_CreateWindow("GBC", win_w, win_h, SDL_WINDOW_RESIZABLE);
+    Video_setAttributes();
+    window = SDL_CreateWindow("GBC", win_w, win_h,
+                              SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if(!window){
       Log_ERROR(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
       coreShutdown();
       return CORE_FAIL;
     }
-    renderer = SDL_CreateRenderer(window, nullptr);
-    if(!renderer){
-      Log_ERROR(std::string("SDL_CreateRenderer failed: ") + SDL_GetError());
+    if (!Video_init(window)) {
+      Log_ERROR(std::string("OpenGL init failed: ") + SDL_GetError());
       coreShutdown();
       return CORE_FAIL;
     }
-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                SDL_TEXTUREACCESS_STREAMING, SCREEN_WIDTH,
-                                SCREEN_HEIGHT);
-    if (!texture) {
-      Log_ERROR(std::string("SDL_CreateTexture failed: ") + SDL_GetError());
-      coreShutdown();
-      return CORE_FAIL;
-    }
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
 
-    UI_init(window, renderer);
+    UI_init(window);
   }
 
   //ROM + emulator parts
@@ -225,12 +216,8 @@ void coreRun() {
 void coreShutdown() {
   GameUI_shutdown();
   UI_ShutDown();
-  if (texture)
-    SDL_DestroyTexture(texture);
-  texture = nullptr;
-  if(renderer) SDL_DestroyRenderer(renderer);
+  Video_shutdown();
   if(window) SDL_DestroyWindow(window);
-  renderer = nullptr;
   window = nullptr;
   APU_ShutDown();
   SDL_Quit();
@@ -329,8 +316,7 @@ void coreOnFrame() {
   while (true) {
     const auto frame_t0 = std::chrono::steady_clock::now();  
     // Draws the game and menus, and returns what the user asked for.
-    const GameUIResult ui = GameUI_frame(window, renderer, texture,  
-                                         PPU_FrameBuffer(), cart, cheats, rom_path, speed_percent);
+    const GameUIResult ui = GameUI_frame(window, PPU_FrameBuffer(), cart, cheats, rom_path, speed_percent);
     if (ui.quit) quit_req = true;  
     typing = ui.typing;
  
