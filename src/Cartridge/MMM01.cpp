@@ -1,4 +1,5 @@
 #include "Mapper.h"
+#include "../STATE/StateStream.h"
 
 namespace {
 class MMM01 : public Mapper {
@@ -70,8 +71,29 @@ public:
     ram_[i] = val;
     dirty_ = true;
   }
+  void state(StateStream &s) override {
+    s.io(ram_);
+    s.io(mapped_);
+    s.io(ram_enable_);
+    s.io(ram_mask_bits_);
+    s.io(rom_low_);
+    s.io(rom_mid_);
+    s.io(rom_high_);
+    s.io(rom_bank_mask_);
+    s.io(ram_low_);
+    s.io(ram_high_);
+    s.io(mbc1_mode_);
+    s.io(mode_lock_);
+    s.io(multiplex_);
+  }
   std::vector<uint8_t> sav_img(uint64_t) const override { return ram_; }
-  bool load_img(const std::vector<uint8_t> &img, uint64_t) override { return restoreRam(ram_, img); }
+  bool load_img(const std::vector<uint8_t> &img, uint64_t) override {
+    return restoreRam(ram_, img);
+  }
+  void cheatRam(uint32_t, uint16_t addr, uint8_t val) override {
+    size_t i;
+    if (ram_idx(addr, i) && ram_[i] != val) { ram_[i] = val; dirty_ = true; }
+  }
 
 private:
   

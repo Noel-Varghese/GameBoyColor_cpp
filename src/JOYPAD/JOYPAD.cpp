@@ -1,6 +1,7 @@
 #include "JOYPAD.h"
 #include "../Memory/MemoryBus.h"
 #include "../MODEL/Model.h"
+#include "../STATE/StateStream.h"
 
 static uint8_t pressed = 0;
 static uint8_t select_bits = 0x30;
@@ -50,4 +51,10 @@ bool JoypadConsumeWake() {
   bool res = wake_req;
   wake_req = false;
   return res;
+}
+
+void Joypad_state(StateStream &s) {
+  s.io(pressed);
+  s.io(select_bits);
+  s.io(wake_req);
 }

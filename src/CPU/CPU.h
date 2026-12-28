@@ -4,6 +4,7 @@
 #include <cstdint>
 
 class Cartridge;
+class StateStream;
 
 struct CPU_registers{
     union{
@@ -54,6 +55,7 @@ void CPU_init(Cartridge* c);//tells the cpu which cart to use
 void CPU_reset();
 void CPU_set_test_mode(bool on);
 bool CPU_step();
+void CPU_state(StateStream &s);
 
 //registers
 void cpu_nop(); //0x00

@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+class StateStream;
+
 class MBC3RTC {
  public:
    static constexpr uint32_t DOTS_PER_SECOND = 4194304;
@@ -14,6 +16,7 @@ class MBC3RTC {
    void tick(uint32_t dots);
    void TickSec(uint64_t n);
    void latch();
+   void state(StateStream &s);
    uint8_t readLatched(uint8_t reg) const;
    void write(uint8_t reg, uint8_t val);
    bool halted() const { return halt_; }

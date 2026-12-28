@@ -1,7 +1,9 @@
 #include "UI.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
-#include "imgui_impl_sdlrenderer3.h"
+#include "imgui_impl_opengl3.h"
+#include "../Video/Video.h"
+#include "../Video/Shaders.h"
 #include "AppState.h"
 #include "GameUI.h"
 #include <SDL3/SDL.h>
@@ -15,7 +17,6 @@
 #include <string>
 #include <vector>
 
-static SDL_Renderer *ui_renderer = nullptr;
 static SDL_Window* ui_window = nullptr;
 
 static ImVec4 accent_color = ImVec4(1.0f, 0.82f, 0.15f, 1.0f);
@@ -85,6 +86,11 @@ static void drawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
   }
 }
 
+ImU32 UI_Accent(float alpha) { return accentU32(alpha); }
+void UI_DrawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
+  drawGlow(dl, a, b, rounding);
+}
+
 struct GameEntry {
   std::string name;
   std::string path;
@@ -111,7 +117,7 @@ static void scanRoms() {
 
 // widgets
 
-enum class Tab { Games, Cheats, Sav, Shaders, Settings };
+enum class Tab { Games, Sav, Shaders, Settings };
 static Tab current_tab = Tab::Games;
 
 // A sidebar button. The active one gets a colored fill, border and glow.
@@ -212,8 +218,8 @@ static void DrawLauncherUI() {
   ImGui::Dummy(ImVec2(0, 10));
   
   const float bw = ImGui::GetContentRegionAvail().x - 16;   // button width
-  const char* labels[] = { "Games", "Cheats", "Sav", "Shaders", "Settings" };
-  for (int i = 0; i < 5; i++) {
+  const char* labels[] = { "Games", "Sav", "Shaders", "Settings" };
+  for (int i = 0; i < 4; i++) {
     if (sidebarButton(labels[i], (int)current_tab == i, bw))
       current_tab = (Tab)i;
     ImGui::Dummy(ImVec2(0, 4));
@@ -259,6 +265,9 @@ static void DrawLauncherUI() {
       ApplyTheme();
       Setting_save();
     }
+  } else if (current_tab == Tab::Shaders) {
+    for (int i = 0; i < SHADER_COUNT; i++)
+      if (ImGui::RadioButton(SHADER_NAMES[i], &g_ui.shader, i)) Setting_save();
   } else {
     ImGui::TextDisabled("%s: coming soon", labels[(int)current_tab]);
   }
@@ -268,8 +277,7 @@ static void DrawLauncherUI() {
   ImGui::End();
 }
 
-void UI_init(SDL_Window* window, SDL_Renderer* renderer) {
-  ui_renderer = renderer;
+void UI_init(SDL_Window* window) {
   ui_window = window;
   IMGUI_CHECKVERSION();
   ImGui::CreateContext();
@@ -278,17 +286,16 @@ void UI_init(SDL_Window* window, SDL_Renderer* renderer) {
   rom_dir = g_ui.rom_dir;
   ApplyTheme();
   APU_SetVolume(g_ui.volume / 100.0f);
-  ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
-  ImGui_ImplSDLRenderer3_Init(renderer);
+  ImGui_ImplSDL3_InitForOpenGL(window, SDL_GL_GetCurrentContext());
+  ImGui_ImplOpenGL3_Init("#version 330 core");
 }
 
 void UI_ShutDown() {
   if (ImGui::GetCurrentContext()) {
-    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
   }
-  ui_renderer = nullptr;
 }
 
 std::string UIRunLauncher(bool canResume) {
@@ -307,20 +314,19 @@ std::string UIRunLauncher(bool canResume) {
     const Pick what = Dialog_poll(picked);
     if (what == Pick::Rom) launch_path = picked;
     else if (what == Pick::RomFolder) {
-      rom_dir = g_ui.rom_dir = std::filesystem::path(picked).parent_path().string();
+      rom_dir = g_ui.rom_dir = std::filesystem::path(picked).string();
       Setting_save();
       scanRoms();
     }
-    ImGui_ImplSDLRenderer3_NewFrame();
+    ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
     DrawLauncherUI();
     ImGui::Render();
 
-    SDL_SetRenderDrawColor(ui_renderer, 10, 10, 12, 255);
-    SDL_RenderClear(ui_renderer);
-    ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), ui_renderer);
-    SDL_RenderPresent(ui_renderer);
+    Video_clear(10 / 255.0f, 10 / 255.0f, 12 / 255.0f);
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    SDL_GL_SwapWindow(ui_window);
 
     if (!launch_path.empty()) {
       const std::string path = launch_path;

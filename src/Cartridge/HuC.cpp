@@ -1,5 +1,6 @@
 #include "Mapper.h"
 #include "../Log/logger.h"
+#include "../STATE/StateStream.h"
 #include <vector>
 
 
@@ -65,10 +66,22 @@ public:
     }
   }
   void set_ir_ip(bool light) override { ir_in_ = light; }
+  void state(StateStream &s) override {
+    s.io(hr_.ram_);
+    s.io(rom_bank_);
+    s.io(ram_bank_);
+    s.io(ir_mode_);
+    s.io(ir_in_);
+    s.io(ir_out_);
+  }
   bool ir_op() const override { return ir_out_; }
   std::vector<uint8_t> sav_img(uint64_t) const override { return hr_.ram_; }
   bool load_img(const std::vector<uint8_t> &img, uint64_t) override {
     return restoreRam(hr_.ram_, img);
+  }
+  void cheatRam(uint32_t bank, uint16_t addr, uint8_t val) override {
+    size_t i;
+    if (hr_.idx(addr, bank, i) && hr_.ram_[i] != val) { hr_.ram_[i] = val; dirty_ = true; }
   }
 
 private:
@@ -163,6 +176,20 @@ public:
     }
   }
   void set_ir_ip(bool light) override { ir_in_ = light; }
+  void state(StateStream &s) override {
+    s.io(hr_.ram_);
+    s.io(rom_bank_);
+    s.io(ram_bank_);
+    s.io(mode_);
+    s.io(nib_);
+    s.io(idx_);
+    s.io(mailbox_);
+    s.io(result_);
+    s.io(sub_, 0, MINUTE_DOTS - 1);
+    s.io(tone_armed_);
+    s.io(ir_in_);
+    s.io(ir_out_);
+  }
   bool ir_op() const override { return ir_out_; }
   void setToneCallback(void (*cb)(uint8_t)) override {tone_cb_ = cb;}
   std::vector<uint8_t> sav_img(uint64_t HostNow) const override {
@@ -192,6 +219,10 @@ public:
       sub_ = (uint32_t)((elapsed % 60) * (MINUTE_DOTS / 60));
     }
     return true;
+  }
+  void cheatRam(uint32_t bank, uint16_t addr, uint8_t val) override {
+    size_t i;
+    if (hr_.idx(addr, bank, i) && hr_.ram_[i] != val) { hr_.ram_[i] = val; dirty_ = true; }
   }
 
 private:

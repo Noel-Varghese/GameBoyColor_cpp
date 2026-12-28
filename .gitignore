@@ -4,3 +4,9 @@ ROM/
 *~
 \#*\#
 gbc   
+.git-hash
+imgui.ini
+*.sav
+*.bak
+gbc.log
+gbc.exe

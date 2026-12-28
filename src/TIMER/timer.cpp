@@ -2,6 +2,7 @@
 #include "../Memory/MemoryBus.h"
 #include "../APU/APU.h"
 #include "../MODEL/Model.h"
+#include "../STATE/StateStream.h"
 #include <cstdint>
 
 static uint16_t div_counter = 0;
@@ -120,4 +121,13 @@ void Timer_write(uint16_t add, uint8_t val) {
     break;
   }
   }
+}
+
+void Timer_state(StateStream &s) {
+  s.io(div_counter);
+  s.io(TIMA);
+  s.io(TMA);
+  s.io(TAC);
+  s.io(reload_CountDown, 0, 4);
+  s.io(reloadedThisTick);
 }

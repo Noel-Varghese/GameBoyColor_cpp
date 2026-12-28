@@ -1,4 +1,5 @@
 #include "MBC3RTC.h"
+#include "../STATE/StateStream.h"
 
 void MBC3RTC::reset() { *this = MBC3RTC(); }
 
@@ -158,4 +159,15 @@ bool MBC3RTC::readFooter(const uint8_t *p, size_t len, uint64_t host_now) {
   if (!halt_ && host_now > stamp)
     TickSec(host_now - stamp);
   return true;
+}
+
+void MBC3RTC::state(StateStream &s) {
+  s.io(s_);
+  s.io(m_);
+  s.io(h_);
+  s.io(d_, 0, 511);
+  s.io(halt_);
+  s.io(carry_);
+  s.io(sub_, 0, DOTS_PER_SECOND - 1);
+  s.io(lat_);
 }

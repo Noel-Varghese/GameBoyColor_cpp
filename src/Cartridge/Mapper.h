@@ -6,6 +6,8 @@
 #include <memory>
 #include <vector>
 
+class StateStream;
+
 struct MapperConfig {
   const std::vector<uint8_t> *rom = nullptr;
   uint32_t rom_banks = 2;
@@ -23,13 +25,16 @@ public:
   virtual void writeReg(uint16_t addr, uint8_t val) = 0;
   virtual uint8_t readRam(uint16_t addr) const = 0;
   virtual void writeRam(uint16_t addr, uint8_t v) = 0;
+  virtual void cheatRam(uint32_t, uint16_t, uint8_t) {}
 
   virtual void tick(uint32_t dots) { (void)dots; }
+  virtual void state(StateStream &s) = 0;
   virtual std::vector<uint8_t> sav_img(uint64_t HostNow) const = 0;
   virtual bool load_img(const std::vector<uint8_t> &img, uint64_t HostNow) = 0;
   virtual size_t RamSize() const { return cfg_.ram_bytes; }
   bool dirty() const { return dirty_; }
   void clearDirty() { dirty_ = false; }
+  void markDirty() { dirty_ = true; }
 
   // optional peripherals
   

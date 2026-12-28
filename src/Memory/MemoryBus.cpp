@@ -5,6 +5,8 @@
 #include "../APU/APU.h"
 #include "../TIMER/timer.h"
 #include "../MODEL/Model.h"
+#include "../STATE/StateStream.h"
+#include "../CheatEngine/CheatManager.h"
 #include "MemoryBus.h"
 #include <cstdint>
 #include <cstring>
@@ -26,7 +28,8 @@ FF80	FFFE	High RAM (HRAM)
 FFFF	FFFF	Interrupt Enable register (IE)	
 */
 
-static Cartridge* cart = nullptr;
+static Cartridge *cart = nullptr;
+static const CheatManager* cheatList = nullptr;
 static bool CGB_mode = false;
 static bool hw_CGB = false;
 
@@ -220,6 +223,13 @@ static void OAM_dma(uint8_t high){//DMA::Direct memory access....this stores spr
   DMA_startup = kDmaStartDelay;
 }
 
+static uint8_t ROM_read(uint16_t a) {
+  if (!cart)
+    return 0xFF;
+  const uint8_t v = cart->read(a);
+  return cheatList ? cheatList->patchRom(a, v) : v;
+}
+
 static uint8_t DMA_read(uint16_t a) {
   switch (a >> 12) {
   case 0x0:
@@ -230,7 +240,7 @@ static uint8_t DMA_read(uint16_t a) {
   case 0x5:
   case 0x6:
   case 0x7:
-    return cart ? cart->read(a) : 0xFF;
+    return ROM_read(a);
   case 0x8:
   case 0x9:
     return VRAM[VRAM_BANK][a & 0x1FFF];
@@ -434,7 +444,7 @@ static void IO_write(uint16_t addr, uint8_t val) {
 }
 
 uint8_t MemoryBus_read(uint16_t address){
-  if(address < 0x8000) return cart ? cart->read(address) : 0xFF;
+  if(address < 0x8000) return ROM_read(address);
   switch(address >> 12){
   case 0x8: case 0x9: return PPU_VRAM_accessible() ? VRAM[VRAM_BANK][address & 0x1FFF] : 0xFF;
   case 0xA: case 0xB: return cart? cart->read_ram(address) : 0xFF;
@@ -489,6 +499,24 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
   IE_REGISTER = val;
 }
 
+void MemoryBus_set_cheats(const CheatManager *cheats) { cheatList = cheats; }
+
+void MemoryBus_apply_ram_cheats() {
+  if (!cheatList)
+    return;
+  for (const CheatCode &c : cheatList->ram_writes()) {
+    if (c.add < 0xC000) { 
+      if (cart) cart->cheat_ram((uint32_t)c.bank, c.add, c.val);
+    } else if (c.add < 0xD000) {
+      WRAM[0][c.add & 0x0FFF] = c.val;
+    } else { 
+      int bank = (CGB_mode && c.bank >= 0) ? c.bank : WRAM_BANK; 
+      if (bank == 0) bank = 1; 
+      WRAM[bank & 7][c.add & 0x0FFF] = c.val; 
+    } 
+  }
+}
+
 bool MemoryBus_DoubleSpeed() { return CGB_mode && (IO[0x4D] & 0x80) != 0; }
 
 bool MemoryBus_SpeedSwitch() {
@@ -496,4 +524,30 @@ bool MemoryBus_SpeedSwitch() {
     return false;
   IO[0x4D] = (uint8_t)((IO[0x4D] ^ 0x80) & 0x80);
   return true;
+}
+
+void MemoryBus_state(StateStream &s) {
+  s.io(VRAM);
+  s.io(WRAM);
+  s.io(OAM);
+  s.io(IO);
+  s.io(HRAM);
+  s.io(IE_REGISTER);
+  s.io(BG_pallete);
+  s.io(OBJECT_pallete);
+  s.io(VRAM_BANK, 0, 1);
+  s.io(WRAM_BANK, 1, 7);
+  s.io(DMA_running);
+  s.io(DMA_pos, 0, 0xA0);
+  s.io(DMA_src);
+  s.io(DMA_startup, 0, kDmaStartDelay);
+  s.io(DMA_pending);
+  s.io(DMA_clk_acc, 0, 3);
+  s.io(serial_active);
+  s.io(serial_bits, 0, 8);
+  s.io(SerialSent);
+  s.io(hdma_source);
+  s.io(hdma_destination);
+  s.io(hdma_remains);
+  s.io(hdma_IsActive);
 }

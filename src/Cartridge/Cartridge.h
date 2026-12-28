@@ -11,6 +11,7 @@
 
 const int MAX_CART_SIZE = 8*1024*1024; //defining the max cartridge size can be either 1MB or 8MB
 //defining the Cartridge header
+class StateStream;
 
 enum CART_TYPE{
   NO_MBC,
@@ -59,7 +60,8 @@ class Cartridge{
   bool RamEnabled = false;
   bool DirtyRam = false;
   std::string save_path; //<rom name>.sav
-
+  uint32_t rom_crc = 0;
+  
   MBC3RTC rtc;
   uint8_t latchPrev = 0xFF;
 
@@ -119,11 +121,17 @@ public:
   void write(uint16_t addr, uint8_t val);
   uint8_t read(uint16_t address) const;
   uint8_t read_ram(uint16_t address) const;
-  void write_ram(uint16_t address,uint8_t value);
+  void write_ram(uint16_t address, uint8_t value);
+  void cheat_ram(uint32_t bank, uint16_t add, uint8_t val);
   void print_info();
   bool load(const char *path);
   void DisableSaves(bool on){ SavesDisabled = on;}
-  bool is_loaded() const{return loaded;}
+  bool is_loaded() const { return loaded; }
+  bool has_battery() const{return loaded && info.has_battery;}
+  uint32_t RomCRC() const{return rom_crc;}
+  size_t RomSize() const{return rom.size();}
+  std::string GameTitle() const; 
+  void state(StateStream &s);
   bool is_cgb() const{return loaded && (rom[0x0143] & 0x80);}
   bool is_sgb() const{return loaded && (rom[0x0146] == 0x03 && rom[0x014B] == 0x33);}
   std::vector<uint8_t> Entry_point(){//hardware reserves 4bytes

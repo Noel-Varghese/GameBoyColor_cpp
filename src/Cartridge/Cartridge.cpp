@@ -1,5 +1,7 @@
 #include "../Log/logger.h"
 #include "Cartridge.h"
+#include "../STATE/CRC32.h"
+#include "../STATE/StateStream.h"
 #include <ctime>
 #include <ios>
 #include <iostream>
@@ -217,6 +219,7 @@ bool Cartridge::load_img(std::vector<uint8_t> &&data,
     }
   }
   rom.swap(data);
+  rom_crc = crc32_of(rom.data(), rom.size());
   loaded = false;
   info = NewInfo;
   header_base = hb;
@@ -483,6 +486,22 @@ void Cartridge::write_ram(uint16_t address, uint8_t value){
   }
 }
 
+void Cartridge::cheat_ram(uint32_t bank, uint16_t add, uint8_t val) {
+  if (add < 0xA000 || add > 0xBFFF) return;
+  if (mapper) { mapper->cheatRam(bank, add, val); return; }
+  if (ram.empty()) return;
+  size_t idx;
+  if (info.type == MBC2) {
+    idx = add & 0x1FF;
+    val &= 0x0F;
+  } else {
+    idx = ((size_t)(bank & RamBankMask) * 0x2000 + (add - 0xA000)) % ram.size();
+  }
+  if (ram[idx] != val) {
+    ram[idx] = val;
+    DirtyRam = true;
+  }
+}
 
 // MBC real time clock
 void Cartridge::RTC_latch() { rtc.latch(); }
@@ -501,6 +520,45 @@ void Cartridge::tick_clk(uint32_t dots) {
     mapper->tick(dots);
   else if (info.type == MBC3 && info.has_timer)
     rtc.tick(dots);
+}
+
+void Cartridge::state(StateStream &s) {
+  s.io(RomBank);
+  s.io(MBC1_lo);
+  s.io(MBC1_hi);
+  s.io(MBC1_mode);
+  s.io(RamBank);
+  s.io(RamEnabled);
+  s.io(latchPrev);
+  bool rumbling = RumbleOn;
+  s.io(rumbling);
+  rtc.state(s);
+  s.io(ram);
+  if (mapper)
+    mapper->state(s);
+  if (!s.loading() || !s.ok())
+    return;
+  if (rumbling != RumbleOn && rumble_cb)
+    rumble_cb(rumbling);
+  RumbleOn = rumbling;
+  if (info.has_battery) {
+    DirtyRam = true;
+    if (mapper)
+      mapper->markDirty();
+  }
+}
+
+std::string Cartridge::GameTitle() const {
+  std::string title;
+  if (!loaded)
+    return title;
+  const size_t end = (hdr(0x143) & 0x80) ? 0x143 : 0x144; 
+  for (size_t at = 0x134; at < end && hdr(at) != 0; at++)
+    if (hdr(at) >= 0x20 && hdr(at) < 0x7F)
+      title += (char)hdr(at);
+  while (!title.empty() && title.back() == ' ')
+    title.pop_back();
+  return title;
 }
 
 const char *Cartridge::MapperName() const {

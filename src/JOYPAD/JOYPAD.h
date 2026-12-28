@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 
+class StateStream;
+
 enum JoypadButton : uint8_t {
   JOY_RIGHT = 0x01,
   JOY_LEFT = 0x02,
@@ -18,3 +20,5 @@ uint8_t Joypad_read();
 void Joypad_write(uint8_t val);
 bool is_any_pressed();
 bool JoypadConsumeWake();
+
+void Joypad_state(StateStream &s);

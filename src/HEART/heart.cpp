@@ -1,5 +1,6 @@
 #include "heart.h"
 #include "../UI/UI.h"
+#include "../Video/Video.h"
 #include "../UI/GameUI.h"
 #include "../Cartridge/Cartridge.h"
 #include "../CPU/CPU.h"
@@ -11,6 +12,10 @@
 #include "../PPU/PPU.h"
 #include "../APU/APU.h"
 #include "../MODEL/Model.h"
+#include "../STATE/SaveState.h"
+#include "../STATE/StateStream.h"
+#include "speed.h"
+#include "../CheatEngine/CheatManager.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_init.h>
 #include <SDL3/SDL_keyboard.h>
@@ -40,9 +45,8 @@ hece giving us 16742706
 //---->hence gameBoy runs at 59.73 fps
 
 static Cartridge cart;
+static CheatManager cheats;
 static SDL_Window* window = nullptr;
-static SDL_Renderer *renderer = nullptr;
-static SDL_Texture *texture = nullptr;
 static std::string rom_path;
 static bool quit_req = false;
 static bool test_mode = false;
@@ -60,6 +64,7 @@ static bool launcher_mode = false;
 static bool    opt_force_dmg = false;
 static bool    opt_model_set = false;
 static HwModel opt_model = HwModel::DMG;
+static int speed_percent = speed::kNormal;
 
 static bool coreLoadRom(const std::string& path){
   if(!cart.load(path.c_str())) return false;
@@ -74,6 +79,11 @@ static bool coreLoadRom(const std::string& path){
   const bool cgb = hwCGB && cart.is_cgb();
   Log_INFO(std::string("console model: ") + ModelGet().name + (hwCGB && !cgb ? " (DMG compat mode)" : ""));
   MemoryBus_init(&cart, cgb);
+  MemoryBus_set_cheats(&cheats);
+  if (test_mode)
+    cheats.clear();
+  else
+    cheats.load(CheatManager::path_for_rom(path));
   Timer_init();
   PPU_init(cgb, hwCGB);
   APU_ShutDown();
@@ -124,29 +134,21 @@ int coreInit(int argc, char** argv){
     int win_w = SCREEN_WIDTH * SCALE, win_h = SCREEN_HEIGHT * SCALE;
     if (launcher_mode)
       UI_LauncherSize(&win_w, &win_h);
-    window = SDL_CreateWindow("GBC", win_w, win_h, SDL_WINDOW_RESIZABLE);
+    Video_setAttributes();
+    window = SDL_CreateWindow("GBC", win_w, win_h,
+                              SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if(!window){
       Log_ERROR(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
       coreShutdown();
       return CORE_FAIL;
     }
-    renderer = SDL_CreateRenderer(window, nullptr);
-    if(!renderer){
-      Log_ERROR(std::string("SDL_CreateRenderer failed: ") + SDL_GetError());
+    if (!Video_init(window)) {
+      Log_ERROR(std::string("OpenGL init failed: ") + SDL_GetError());
       coreShutdown();
       return CORE_FAIL;
     }
-    texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                SDL_TEXTUREACCESS_STREAMING, SCREEN_WIDTH,
-                                SCREEN_HEIGHT);
-    if (!texture) {
-      Log_ERROR(std::string("SDL_CreateTexture failed: ") + SDL_GetError());
-      coreShutdown();
-      return CORE_FAIL;
-    }
-    SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
 
-    UI_init(window, renderer);
+    UI_init(window);
   }
 
   //ROM + emulator parts
@@ -174,6 +176,7 @@ static void coreRestart() {
   total_dots = 0;
   paced_dot = 0;
   frame_deadline = std::chrono::steady_clock::now();
+  GameUI_reset();
 }
 
 void coreRun() {
@@ -203,20 +206,18 @@ void coreRun() {
     }
     bool vblank = PPU_frame_ready();
     if(vblank || frame_cycle >= CYCLES_PER_FRAME){
-      frame_cycle = 0;//keep the leftover cycles
+      frame_cycle = 0; // keep the leftover cycles
+      MemoryBus_apply_ram_cheats();
       coreOnFrame();
     }
   }
 }
 
 void coreShutdown() {
+  GameUI_shutdown();
   UI_ShutDown();
-  if (texture)
-    SDL_DestroyTexture(texture);
-  texture = nullptr;
-  if(renderer) SDL_DestroyRenderer(renderer);
+  Video_shutdown();
   if(window) SDL_DestroyWindow(window);
-  renderer = nullptr;
   window = nullptr;
   APU_ShutDown();
   SDL_Quit();
@@ -249,7 +250,56 @@ void coreTestFinished(int code) {
   quit_req = true;
 }
 
-int coreExitCode(){ return exit_code; }
+int coreExitCode() { return exit_code; }
+
+static void coreSetSpeed(int percent) {
+  if (percent == speed_percent) return;
+  speed_percent = percent;
+  APU_SetSpeed(percent);
+  frame_deadline = std::chrono::steady_clock::now();
+  paced_dot = total_dots;
+}
+
+static void corePace(uint64_t dots, int percent) {
+  // 1953125/8192 = 1e9/4194304 = nanoseconds per Game Boy dot. 100/percent stretches or shrinks it
+  frame_deadline += std::chrono::nanoseconds(
+      (int64_t)(dots * 1953125ULL * 100ULL / (8192ULL * (uint64_t)percent)));
+  const auto now = std::chrono::steady_clock::now();
+  if (now < frame_deadline)
+    coreSleepUntil(frame_deadline);
+  else if(now - frame_deadline > std::chrono::milliseconds(100))frame_deadline = now;
+}
+
+
+
+CheatManager &coreCheats() { return cheats; }
+
+static void coreStateRequest(const StateRequest &request) {
+  const std::string slot = "slot " + std::to_string(request.slot);
+  std::string error;
+  switch (request.kind) {
+  case StateRequest::Save:
+    if (savestate::save(cart, rom_path, request.slot, PPU_FrameBuffer(), error))
+      GameUI_stateResult(request, true, "Saved to " + slot);
+    else
+      GameUI_stateResult(request, false, "Could not save to " + slot + ": " + error);
+    break;
+  case StateRequest::Load:
+    if (savestate::load(cart, rom_path, request.slot, error))
+      GameUI_stateResult(request, true, "Loaded " + slot);
+    else
+      GameUI_stateResult(request, false, "Could not load " + slot + ". " + error);
+    break;
+  case StateRequest::Erase:
+    if (savestate::erase(rom_path, request.slot, error))
+      GameUI_stateResult(request, true, "Deleted " + slot);
+    else
+      GameUI_stateResult(request, false, "Could not delete " + slot + ": " + error);
+    break;
+  case StateRequest::None:
+    break;
+  }
+}
 
 void coreOnFrame() {
   if (test_mode) {
@@ -261,33 +311,52 @@ void coreOnFrame() {
     }
     return;
   }
-  const auto frame_t0 = std::chrono::steady_clock::now();
-  const GameUIResult ui = GameUI_frame(window, renderer, texture,
-                                       PPU_FrameBuffer(), cart, rom_path);
-  if (ui.quit) quit_req = true;
+  bool held = false;
+  bool typing = false;
+  while (true) {
+    const auto frame_t0 = std::chrono::steady_clock::now();  
+    // Draws the game and menus, and returns what the user asked for.
+    const GameUIResult ui = GameUI_frame(window, PPU_FrameBuffer(), cart, cheats, rom_path, speed_percent);
+    if (ui.quit) quit_req = true;  
+    typing = ui.typing;
+ 
 
-  std::string next = ui.load;
-  if (ui.library) {
-    if (coreWindowIsNormal()) {   
-      int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;   
-      UI_LauncherSize(&lw, &lh);   
-      SDL_SetWindowSize(window, lw, lh);   
-      SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);   
+    std::string next = ui.load;
+    if (ui.library) {
+      if (coreWindowIsNormal()) {   
+        int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;   
+        UI_LauncherSize(&lw, &lh);   
+        SDL_SetWindowSize(window, lw, lh);   
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);   
+      }
+      next = UIRunLauncher(true);
+      if (next.empty()) { quit_req = true; return; }
+      if (next == UI_RESUME) next.clear();
+      coreGameWindow();
+      frame_deadline = std::chrono::steady_clock::now();
     }
-    next = UIRunLauncher(true);
-    if (next.empty()) { quit_req = true; return; }
-    if (next == UI_RESUME) next.clear();
-    coreGameWindow();
-    frame_deadline = std::chrono::steady_clock::now();
-  }
-  if (!next.empty()) {
-    if (coreLoadRom(next)) { coreRestart(); return; }
-    Log_ERROR("could not load " + next);
-  }
+    if (!next.empty()) {
+      if (coreLoadRom(next)) { coreRestart(); return; }
+      Log_ERROR("could not load " + next);
+    }
 
-  if (std::chrono::steady_clock::now() - frame_t0 > std::chrono::milliseconds(40)) {
-    APU_Rebuffer();   
-    frame_deadline = std::chrono::steady_clock::now(); 
+    if (std::chrono::steady_clock::now() - frame_t0 > std::chrono::milliseconds(40)) {
+      APU_Rebuffer();   
+      frame_deadline = std::chrono::steady_clock::now(); 
+    }
+
+    if (ui.speed != 0) coreSetSpeed(ui.speed);
+    coreStateRequest(ui.state);
+    // Slot window closed? Leave the loop and run the CPU again.
+    if (quit_req || !GameUI_paused()) break;
+    if (!held) APU_Rebuffer();//silence the device while the game is not running
+    held = true;
+    corePace(CYCLES_PER_FRAME, speed::kNormal);
+  }
+  if (held) {//time spent here is not emulated time
+    frame_deadline = std::chrono::steady_clock::now();
+    paced_dot = total_dots;
+    APU_Rebuffer();
   }
   
   const bool *keys = SDL_GetKeyboardState(nullptr);
@@ -300,16 +369,11 @@ void coreOnFrame() {
   if (keys[SDL_SCANCODE_L]) pressed |= JOY_B; // L
   if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; // RIGHT SHIFT
   if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; // BACKSPACE
-  Joypad_set(ui.typing ? 0:pressed); 
-  
+  //   was: Joypad_set(ui.typing ? 0:pressed);
+  Joypad_set(typing ? 0:pressed);   
   const uint64_t dots_done = total_dots - paced_dot;
   paced_dot = total_dots;
-  frame_deadline +=
-      std::chrono::nanoseconds((int64_t)(dots_done * 1953125ULL / 8192ULL));
-  const auto now = std::chrono::steady_clock::now();
-  if (now < frame_deadline)
-    coreSleepUntil(frame_deadline);
-  else if(now - frame_deadline > std::chrono::milliseconds(100))frame_deadline = now;
+  corePace(dots_done, speed_percent);
 }
 
 void core_advance_cpu_clock(uint8_t clocks){
@@ -328,4 +392,9 @@ static void coreSleepUntil(std::chrono::steady_clock::time_point target){
   while(std::chrono::steady_clock::now() < target){
     std::this_thread::yield();
   }
+}
+
+
+void core_state(StateStream &s) {
+  s.io(frame_cycle);//no range check: any value is safe, it only times the next frame
 }
