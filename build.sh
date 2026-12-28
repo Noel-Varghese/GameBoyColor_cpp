@@ -50,7 +50,7 @@ SOURCES+=(
   "$IMGUI"/imgui_tables.cpp
   "$IMGUI"/imgui_widgets.cpp
   "$IMGUI"/backends/imgui_impl_sdl3.cpp
-  "$IMGUI"/backends/imgui_impl_opengl3.cpp
+  "$IMGUI"/backends/imgui_impl_sdlrenderer3.cpp
 )
 
 echo "building ($MODE): ${#SOURCES[@]} source files"

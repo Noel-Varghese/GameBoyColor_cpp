@@ -1,5 +1,4 @@
 #include "AppState.h"
-#include "../Video/Shaders.h"
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <filesystem>
@@ -35,7 +34,6 @@ void Setting_load() {
     else if (key == "bright") in >> s.bright;
     else if (key == "scale") in >> s.scale;
     else if (key == "volume") in >> s.volume;
-    else if (key == "shader") in >> s.shader;
     else if (key == "rom_dir") s.rom_dir = val;
   }
   if (!keyed && !plain.empty()) {   
@@ -46,7 +44,6 @@ void Setting_load() {
   for (float& c : s.accent) c = c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
   if (s.bright < 0.5f || s.bright > 1.5f) s.bright = 1.0f;
   if (s.scale < 0 || s.scale > 2) s.scale = 0;
-  if (s.shader < 0 || s.shader >= SHADER_COUNT) s.shader = 0;
   if (s.volume < 0 || s.volume > 100) s.volume = 100;
   std::error_code ec;
   if (!std::filesystem::is_directory(s.rom_dir, ec)) s.rom_dir = UISetting().rom_dir;
@@ -59,7 +56,6 @@ void Setting_save() {
     << "bright=" << g_ui.bright << '\n'
     << "scale=" << g_ui.scale << '\n'
     << "volume=" << g_ui.volume << '\n'
-    << "shader=" << g_ui.shader << '\n'
     << "rom_dir=" << g_ui.rom_dir << '\n';
 }
 
