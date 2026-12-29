@@ -4,7 +4,7 @@ set -e
 # always build from the repo root, wherever you run the script from
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-OUT="gbc"
+OUT="learnboy"
 FLAGS="-std=c++17 -Wall -Wextra"
 MODE="${1:-release}"
 
@@ -33,6 +33,13 @@ else
   echo "         (Fedora: sudo dnf install SDL3-devel)"
   SDL_FLAGS="-lSDL3"
 fi
+
+mkdir -p assets/fonts
+for font in Roboto-Medium DroidSans Cousine-Regular Karla-Regular; do
+  if [ -f "GUI/imgui/misc/fonts/$font.ttf" ]; then
+    cp "GUI/imgui/misc/fonts/$font.ttf" assets/fonts/
+  fi
+done
 
 mapfile -t SOURCES < <(find src -name '*.cpp')
 

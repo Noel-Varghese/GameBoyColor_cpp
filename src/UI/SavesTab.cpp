@@ -1,4 +1,5 @@
 #include "SavesTab.h"
+#include "UI.h"
 #include "../SAVES/SaveStore.h"
 #include "imgui.h"
 #include <SDL3/SDL.h>
@@ -55,12 +56,20 @@ std::string kilobytes(uintmax_t bytes) {
   return text;
 }
 
+float buttons_width(std::initializer_list<const char *> labels) {
+  const ImGuiStyle &style = ImGui::GetStyle();
+  float width = 0;
+  for (const char *label : labels)
+    width += ImGui::CalcTextSize(label).x + 2 * style.FramePadding.x + style.ItemSpacing.x;
+  return width;
+}
+
 bool begin_list(const char *id, float width, float actions) {
   if (!ImGui::BeginTable(id, 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH, ImVec2(width, 0)))
     return false;
   ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthStretch, 1.3f);
   ImGui::TableSetupColumn("Game", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-  ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, 56.0f);
+  ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("9999 KB").x);
   ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, actions);
   ImGui::TableHeadersRow();
   return true;
@@ -72,7 +81,7 @@ void draw_saves(SDL_Window *win, float width) {
     return;
   }
   bool ask_rename = false, ask_delete = false;
-  if (begin_list("saves", width, 300.0f)) {
+  if (begin_list("saves", width, buttons_width({"Export", "Rename", "Replace", "Delete"}))) {
     for (const SaveStore::File &f : saves) {
       const bool used = in_use(f.path), linked = !f.game.empty();
       ImGui::PushID(f.name.c_str());
@@ -111,7 +120,7 @@ void draw_saves(SDL_Window *win, float width) {
     ImGui::OpenPopup("Delete save");
 
   if (ImGui::BeginPopupModal("Rename save", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::SetNextItemWidth(320);
+    ImGui::SetNextItemWidth(UI_px(320));
     const bool enter = ImGui::InputText("##name", new_name, sizeof(new_name), ImGuiInputTextFlags_EnterReturnsTrue);
     if (ImGui::Button("Rename") || enter) {
       store->rename(chosen, new_name, message);
@@ -147,7 +156,7 @@ void draw_backups(float width) {
     return;
   }
   bool ask_delete = false;
-  if (begin_list("backups", width, 150.0f)) {
+  if (begin_list("backups", width, buttons_width({"Restore", "Delete"}))) {
     for (const SaveStore::File &f : backups) {
       ImGui::PushID(f.path.string().c_str());
       ImGui::TableNextRow();

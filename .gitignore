@@ -10,3 +10,7 @@ imgui.ini
 *.bak
 gbc.log
 gbc.exe
+learnboy
+learnboy.exe
+assets/
+backup_before_patch_*/

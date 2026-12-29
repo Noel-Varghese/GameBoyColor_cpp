@@ -7,9 +7,12 @@
 #include "AppState.h"
 #include "GameUI.h"
 #include "SavesTab.h"
+#include "SettingsTab.h"
+#include "Fonts.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>   
 #include <cctype>
 #include <filesystem>
@@ -21,6 +24,21 @@ static SDL_Window* ui_window = nullptr;
 static const char *launcher_banner = nullptr;
 
 static ImVec4 accent_color = ImVec4(1.0f, 0.82f, 0.15f, 1.0f);
+static float screen_scale = 1.0f;
+static bool launcher_can_resume = false;
+static bool launcher_back = false;
+
+static float layoutScale() { return g_ui.font_size * screen_scale / 13.0f; }
+
+float UI_px(float v) { return std::floor(v * layoutScale()); }
+
+static float softPx(float v) { return std::floor(v * (layoutScale() + screen_scale) * 0.5f); }
+
+int UI_MenuHeight() {
+  return std::max(24, (int)std::ceil(g_ui.font_size * screen_scale) + 2 * (int)UI_px(3));
+}
+
+int UI_LinkLabelHeight() { return std::max(22, (int)std::ceil(g_ui.font_size * screen_scale) + 9); }
 
 static ImU32 accentU32(float aleph) {
   return ImGui::ColorConvertFloat4ToU32(
@@ -31,6 +49,7 @@ static void ApplyTheme() {
   accent_color = ImVec4(g_ui.accent[0], g_ui.accent[1], g_ui.accent[2], 1.0f);
   const ImVec4 accent = accent_color;
   ImGuiStyle& s = ImGui::GetStyle();
+  s = ImGuiStyle();
   ImVec4* c = s.Colors;
 
   // shape: rounded like your mockup
@@ -51,7 +70,7 @@ static void ApplyTheme() {
   // dark base
   c[ImGuiCol_WindowBg]      = ImVec4(0.07f, 0.07f, 0.08f, 0.96f);
   c[ImGuiCol_Border]        = ImVec4(accent.x, accent.y, accent.z, 0.55f);
-  c[ImGuiCol_Text]          = ImVec4(0.95f, 0.95f, 0.95f, 1.0f);
+  c[ImGuiCol_Text]          = ImVec4(g_ui.text[0], g_ui.text[1], g_ui.text[2], 1.0f);
   c[ImGuiCol_TitleBg]       = ImVec4(0.10f, 0.10f, 0.11f, 1.0f);
   c[ImGuiCol_TitleBgActive] = ImVec4(0.10f, 0.10f, 0.11f, 1.0f);
 
@@ -76,6 +95,35 @@ static void ApplyTheme() {
   c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(accent.x, accent.y, accent.z, 0.65f);   
   c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(accent.x, accent.y, accent.z, 0.85f);   
   c[ImGuiCol_Separator]        = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
+
+  s.ScaleAllSizes(layoutScale());
+  s.FontSizeBase = (float)g_ui.font_size;
+  s.FontScaleDpi = screen_scale;
+}
+
+void UI_refreshLook() {
+  static std::string applied;
+  const float shown = SDL_GetWindowDisplayScale(ui_window), density = SDL_GetWindowPixelDensity(ui_window);
+  screen_scale = shown > 0 && density > 0 ? std::clamp(shown / density, 0.75f, 4.0f) : 1.0f;
+  std::string wanted = g_ui.font + '|' + std::to_string(g_ui.font_size) + '|' + std::to_string(screen_scale);
+  for (int i = 0; i < 3; i++)
+    wanted += '|' + std::to_string(g_ui.text[i]) + '|' + std::to_string(g_ui.accent[i]);
+  if (wanted == applied)
+    return;
+  applied = wanted;
+  Fonts_use(g_ui.font, g_ui.font_size * screen_scale);
+  ApplyTheme();
+}
+
+UI_SliderResult UI_slider(const char *name, int *value, int low, int high, const char *unit, float width) {
+  UI_SliderResult result;
+  ImGui::PushID(name);
+  ImGui::SetNextItemWidth(width);
+  result.changed = ImGui::SliderInt("##slider", value, low, high, "");
+  result.released = ImGui::IsItemDeactivatedAfterEdit();
+  ImGui::Text("%s  %d%s", name, *value, unit);
+  ImGui::PopID();
+  return result;
 }
 
 static void drawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding) {
@@ -125,7 +173,7 @@ static Tab current_tab = Tab::Games;
 static bool sidebarButton(const char* label, bool active, float width){
   if (active) ImGui::PushStyleColor(ImGuiCol_Button,
       ImVec4(accent_color.x, accent_color.y, accent_color.z, 0.18f));
-  bool clicked = ImGui::Button(label, ImVec2(width, 48));
+  bool clicked = ImGui::Button(label, ImVec2(width, UI_px(48)));
   if (active) ImGui::PopStyleColor();
 
   if (active) {
@@ -140,7 +188,7 @@ static bool sidebarButton(const char* label, bool active, float width){
 // Bar showing the folder we are scanning
 
 static void drawPathBar(float width){
-  const float h = 42.0f;
+  const float h = UI_px(42);
   ImVec2 pos = ImGui::GetCursorScreenPos();
   ImVec2 end(pos.x + width, pos.y + h);
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -154,7 +202,7 @@ static void drawPathBar(float width){
   dl->PushClipRect(pos, ImVec2(end.x - cs.x - 28, end.y), true);
   dl->AddText(
       ImVec2(pos.x + 16, pos.y + (h - ImGui::GetTextLineHeight()) * 0.5f),
-      IM_COL32(235, 235, 235, 255), rom_dir.c_str());
+      ImGui::GetColorU32(ImGuiCol_Text), rom_dir.c_str());
   dl->PopClipRect();  
   ImGui::Dummy(ImVec2(width, h));   
 }
@@ -171,7 +219,7 @@ static bool drawGameCard(const GameEntry& g, ImVec2 size){
 
   ImDrawList* dl = ImGui::GetWindowDrawList();
   const float r = 14.0f;
-  const float name_h = 48.0f;
+  const float name_h = UI_px(48);
 
   if (hovered) drawGlow(dl, pos, end, r);
   dl->AddRectFilled(pos, end, IM_COL32(28, 28, 31, 255), r);
@@ -188,7 +236,7 @@ static bool drawGameCard(const GameEntry& g, ImVec2 size){
   ImVec2 clip_a(pos.x + 10, end.y - name_h), clip_b(end.x - 10, end.y);
   dl->PushClipRect(clip_a, clip_b, true);
   dl->AddText(ImVec2(clip_a.x, clip_a.y + (name_h - ImGui::GetTextLineHeight()) * 0.5f),
-              IM_COL32(240, 240, 240, 255), g.name.c_str());
+              ImGui::GetColorU32(ImGuiCol_Text), g.name.c_str());
   dl->PopClipRect();
 
   dl->AddRect(pos, end, hovered ? accentU32(0.95f) : IM_COL32(60, 60, 66, 255),
@@ -211,39 +259,48 @@ static void DrawLauncherUI() {
 
   ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.09f, 0.10f, 1.0f));
   ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14.0f);
-  ImGui::BeginChild("sidebar", ImVec2(230, 0));
+  ImGui::BeginChild("sidebar", ImVec2(softPx(230), 0));
   ImGui::Dummy(ImVec2(0, 8));
-  ImGui::Indent(16);
-  ImGui::Text("GBC");
+  ImGui::Indent(UI_px(16));
+  ImGui::Text("LearnBoy");
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + softPx(200));
   ImGui::TextDisabled("Game Boy Color Emulator");
+  ImGui::PopTextWrapPos();
   if (launcher_banner) {
     ImGui::Dummy(ImVec2(0, 6));
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 196);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + softPx(196));
     ImGui::TextColored(accent_color, "%s", launcher_banner);
     ImGui::PopTextWrapPos();
   }
   ImGui::Dummy(ImVec2(0, 10));
   
-  const float bw = ImGui::GetContentRegionAvail().x - 16;   // button width
+  const float bw = ImGui::GetContentRegionAvail().x - UI_px(16);   // button width
   const char* labels[] = { "Games", "Sav", "Shaders", "Settings" };
   for (int i = 0; i < 4; i++) {
-    if (sidebarButton(labels[i], (int)current_tab == i, bw))
+    if (sidebarButton(labels[i], (int)current_tab == i, bw)) {
       current_tab = (Tab)i;
+      SettingsTab_cancel();
+    }
     ImGui::Dummy(ImVec2(0, 4));
   }
-  ImGui::Unindent(16);
+  if (launcher_can_resume) {
+    ImGui::Dummy(ImVec2(0, UI_px(12)));
+    if (ImGui::Button("Back to game", ImVec2(bw, 0))) launcher_back = true;
+  }
+  ImGui::Unindent(UI_px(16));
   ImGui::EndChild();
   ImGui::PopStyleVar();
   ImGui::PopStyleColor();
 
   ImGui::SameLine();
   ImGui::BeginChild("content", ImVec2(0, 0));
-  ImGui::Indent(16);
-  const float cw = ImGui::GetContentRegionAvail().x - 16;
+  ImGui::Indent(UI_px(16));
+  const float cw = ImGui::GetContentRegionAvail().x - UI_px(16);
   if (current_tab != Tab::Sav) {
-    drawPathBar(cw - 150);
+    const float find = std::max(UI_px(130), ImGui::CalcTextSize("File location").x + UI_px(24));
+    drawPathBar(cw - find - UI_px(20));
     ImGui::SameLine();
-    if (ImGui::Button("File location", ImVec2(130, 42)))
+    if (ImGui::Button("File location", ImVec2(find, UI_px(42))))
       Dialog_open(Pick::RomFolder, ui_window, rom_dir);
     ImGui::Dummy(ImVec2(0, 10));
   }
@@ -251,8 +308,8 @@ static void DrawLauncherUI() {
     if (games.empty())
       ImGui::TextWrapped("No .gb or .gbc files found in that folder.");
 
-    const ImVec2 card(180, 230);
-    const float gap = 18.0f;
+    const ImVec2 card(softPx(180), softPx(230));
+    const float gap = UI_px(18);
     int cols = (int)((cw + gap) / (card.x + gap));
     if (cols < 1) cols = 1;
 
@@ -263,24 +320,15 @@ static void DrawLauncherUI() {
         launch_path = games[i].path;
     }
     ImGui::PopStyleVar();
-  }else if (current_tab == Tab::Settings) {                
-    ImGui::SetNextItemWidth(280);
-    if (ImGui::ColorPicker3("##glow", g_ui.accent, ImGuiColorEditFlags_NoSidePreview))
-      ApplyTheme();
-    if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();
-    if (ImGui::Button("Reset to yellow")) {
-      const UISetting def;
-      for (int i = 0; i < 3; i++) g_ui.accent[i] = def.accent[i];
-      ApplyTheme();
-      Setting_save();
-    }
+  }else if (current_tab == Tab::Settings) {
+    SettingsTab_draw(ui_window, cw);
   } else if (current_tab == Tab::Shaders) {
     for (int i = 0; i < SHADER_COUNT; i++)
       if (ImGui::RadioButton(SHADER_NAMES[i], &g_ui.shader, i)) Setting_save();
   } else {
     SavesTab_draw(ui_window, cw);
   }
-  ImGui::Unindent(16);
+  ImGui::Unindent(UI_px(16));
   ImGui::EndChild();
 
   ImGui::End();
@@ -293,9 +341,9 @@ void UI_init(SDL_Window* window) {
   ImGui::GetIO().IniFilename = nullptr;
   Setting_load();           
   rom_dir = g_ui.rom_dir;
-  ApplyTheme();
   ImGui_ImplSDL3_InitForOpenGL(window, SDL_GL_GetCurrentContext());
   ImGui_ImplOpenGL3_Init("#version 330 core");
+  UI_refreshLook();
 }
 
 void UI_ShutDown() {
@@ -306,12 +354,18 @@ void UI_ShutDown() {
   }
 }
 
-std::string UIRunLauncher(bool canResume, const char *banner) {
+std::string UIRunLauncher(bool canResume, const char *banner, bool settings) {
   launcher_banner = banner;
+  launcher_can_resume = canResume;
+  launcher_back = false;
+  if (settings) current_tab = Tab::Settings;
+  else if (canResume) current_tab = Tab::Games;
+  SettingsTab_cancel();
   scanRoms();
   while (true) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+      if (SettingsTab_event(e)) continue;
       ImGui_ImplSDL3_ProcessEvent(&e);
       UI_HandleHotkeys(e, ui_window);
       if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
@@ -323,11 +377,13 @@ std::string UIRunLauncher(bool canResume, const char *banner) {
     const Pick what = Dialog_poll(picked);
     if (what == Pick::Rom) launch_path = picked;
     else if (what == Pick::ListImport || what == Pick::ListExport) SavesTab_picked(what, picked);
+    else if (what == Pick::Font) SettingsTab_fontPicked(picked);
     else if (what == Pick::RomFolder) {
       rom_dir = g_ui.rom_dir = std::filesystem::path(picked).string();
       Setting_save();
       scanRoms();
     }
+    UI_refreshLook();
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
@@ -338,6 +394,7 @@ std::string UIRunLauncher(bool canResume, const char *banner) {
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     SDL_GL_SwapWindow(ui_window);
 
+    if (launcher_back) return UI_RESUME;
     if (!launch_path.empty()) {
       const std::string path = launch_path;
       launch_path.clear();
@@ -352,8 +409,9 @@ void UI_LauncherSize(int* w, int* h) {
   *h = UI_LAUNCHER_H;                                                       
   SDL_Rect r;                                                               
   if (SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &r)) { 
-    *w = std::max(640, std::min(UI_LAUNCHER_W, r.w * 90 / 100));            
-    *h = std::max(480, std::min(UI_LAUNCHER_H, r.h * 85 / 100));            
+    const float grow = std::max(1.0f, layoutScale());
+    *w = std::max(640, std::min((int)(UI_LAUNCHER_W * grow), r.w * 90 / 100));
+    *h = std::max(480, std::min((int)(UI_LAUNCHER_H * grow), r.h * 85 / 100));
   }                                                                         
 }                                                                           
 bool UI_IsFullscreen(SDL_Window* win) {                                      

@@ -1,4 +1,4 @@
-# GBC Emulator (working title)
+# LearnBoy
 
 A Game Boy Color emulator I'm writing from scratch in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
 
@@ -114,26 +114,54 @@ Then, from the repo root:
 ./build.sh clean      # remove the binary
 ```
 
-The binary lands in the repo root as `gbc`:
+The binary lands in the repo root as `learnboy`:
 
 ```bash
-./gbc -r path/to/rom.gbc
+./learnboy                      # opens the game picker
+./learnboy -r path/to/rom.gbc   # starts one game
 ```
+
+The build also copies four fonts into `assets/fonts/`. Keep that folder next to the program if you move it.
+
+## Settings
+
+Open the **Settings** tab, or **View > Settings** while a game is running. Changes are kept for next time.
+
+- **Font:** the classic pixel font, one of the bundled fonts, or your own `.ttf` / `.otf` with **Add a font**.
+- **Text size:** 12 to 28. Menus, buttons and windows grow with it, and it also follows your screen's scaling.
+- **Text and glow colour.**
+- **Brightness and volume** (also in the View menu).
+- **Controls:** click a box and press the key you want. Each button can have two keys. A key already in use swaps places.
+
+| Button | Default key |
+|---|---|
+| Up, Down, Left, Right | W, S, A, D |
+| A, B | K, L |
+| Select | Right Shift or Backspace |
+| Start | Return |
+
+Fixed keys: `Tab` switches player in linked state, `F11` is fullscreen, `Esc` goes back.
+
+Only add fonts you trust. If one ever stops the app from opening, delete the `FONTS` folder in your data folder.
 
 ## Save files
 
 Saves live in one per-user folder, not next to your ROMs:
 
-- Linux: `~/.local/share/GBC/GBC/`
-- Windows: `%APPDATA%\GBC\GBC\`
-- macOS: `~/Library/Application Support/GBC/GBC/`
+- Linux: `~/.local/share/LearnBoy/`
+- Windows: `%APPDATA%\LearnBoy\`
+- macOS: `~/Library/Application Support/LearnBoy/`
+
+If you used the app when it was called GBC, your old folder is copied here on first start. The old one is left alone as a backup.
 
 ```
-GBC/GBC/
+LearnBoy/
   SAV/        battery saves (.sav)
     BCK/      backups
   STATES/     save states, each with its screenshot inside
+  FONTS/      fonts you added
   games.idx   which save belongs to which game
+  settings.txt  font, colours, sound and keys
 ```
 
 **Renaming a ROM keeps your save.** A game is recognised by a hash of the ROM file, not by its name.
@@ -169,6 +197,7 @@ This project does not include any copyrighted ROMs or BIOS files. You need to su
 
 ## References
 
+- Bundled fonts, from Dear ImGui's `misc/fonts`: Roboto and Droid Sans (Apache 2.0), Cousine and Karla (SIL Open Font License 1.1)
 - [Pan Docs](https://gbdev.io/pandocs/) - the main Game Boy technical reference
 - [gbdev.io](https://gbdev.io/) - community resources and test ROMs
 - [Mooneye test suite](https://github.com/Gekkio/mooneye-test-suite) - accuracy tests

@@ -7,8 +7,6 @@
 struct SDL_Window;
 struct GameBoyColor;
 
-constexpr int UI_MENU_H = 24;
-constexpr int UI_LINK_LABEL_H = 22;
 constexpr int UI_LINK_PAD = 6;
 
 struct GameUIScreen {
@@ -24,6 +22,7 @@ struct GameUIScreens {
 struct GameUIResult {
   bool quit = false;
   bool library = false;
+  bool settings = false;
   bool typing = false;
   std::string load;
   int speed = 0;             

@@ -39,7 +39,7 @@ static void overlayLabel(const std::string &text, ImVec2 anchor, ImVec2 pivot, I
   dl->AddRectFilled(a, b, IM_COL32(18, 18, 20, 235), 10.0f);
   dl->AddRect(a, b, border, 10.0f, 0, 1.5f);
   dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x + pad.x, a.y + pad.y),
-              IM_COL32(240, 240, 240, 255), text.c_str(), nullptr, wrap);
+              ImGui::GetColorU32(ImGuiCol_Text), text.c_str(), nullptr, wrap);
 }
 
 
@@ -62,7 +62,7 @@ static SDL_FRect linkedCell(SDL_Window *win, float top, int i, int n) {
 }
 
 static SDL_FRect linkedPicture(const SDL_FRect &cell, float px) {
-  const float pad = UI_LINK_PAD * px, label = UI_LINK_LABEL_H * px;
+  const float pad = UI_LINK_PAD * px, label = UI_LinkLabelHeight() * px;
   const SDL_FRect a = {cell.x + pad, cell.y + label, cell.w - 2 * pad, cell.h - label - pad};
   if (g_ui.scale == 2)
     return a;
@@ -85,8 +85,8 @@ static void linkedOverlay(SDL_Window *win, float top, const GameUIScreens &scree
     const bool on = i == screens.active;
     const ImU32 color = on ? UI_Accent(1.0f) : IM_COL32(90, 90, 96, 255);
     dl->AddRect(ImVec2(a.x - 3, a.y - 3), ImVec2(b.x + 3, b.y + 3), color, 0.0f, 0, on ? 3.0f : 1.0f);
-    dl->PushClipRect(ImVec2(a.x, a.y - UI_LINK_LABEL_H), ImVec2(b.x, a.y - 4), true);
-    dl->AddText(ImVec2(a.x, a.y - UI_LINK_LABEL_H + 2), on ? color : IM_COL32(170, 170, 175, 255),
+    dl->PushClipRect(ImVec2(a.x, a.y - UI_LinkLabelHeight()), ImVec2(b.x, a.y - 4), true);
+    dl->AddText(ImVec2(a.x, a.y - UI_LinkLabelHeight() + 2), on ? color : IM_COL32(170, 170, 175, 255),
                 screens.list[(size_t)i].label.c_str());
     dl->PopClipRect();
     if (clicked && mouse.x * px >= cell.x && mouse.x * px < cell.x + cell.w &&
@@ -209,28 +209,32 @@ static void menuBar(SDL_Window* win, GameBoyColor& gb, int speedPercent, const G
         if (ImGui::MenuItem(names[i], nullptr, g_ui.scale == i)) { g_ui.scale = i; Setting_save(); }
       ImGui::EndMenu();  
     }
-    ImGui::SetNextItemWidth(170);   
-    int bright_pct = (int)std::lround(g_ui.bright * 100.0f);   
-    if (ImGui::SliderInt("Brightness", &bright_pct, 50, 150, "%d%%")) g_ui.bright = bright_pct / 100.0f;   
-    if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();  
-    ImGui::SetNextItemWidth(170);  
-    if (ImGui::SliderInt("Volume", &g_ui.volume, 0, 100, "%d%%")) gb.apu.set_volume(g_ui.volume / 100.0f);
-    if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();
+    int bright_pct = (int)std::lround(g_ui.bright * 100.0f);
+    UI_SliderResult slid = UI_slider("Brightness", &bright_pct, 50, 150, "%", UI_px(170));
+    if (slid.changed) g_ui.bright = bright_pct / 100.0f;
+    if (slid.released) Setting_save();
+    slid = UI_slider("Volume", &g_ui.volume, 0, 100, "%", UI_px(170));
+    if (slid.changed) gb.apu.set_volume(g_ui.volume / 100.0f);
+    if (slid.released) Setting_save();
     if (ImGui::BeginMenu("Shaders")) {
       for (int i = 0; i < SHADER_COUNT; i++)
         if (ImGui::MenuItem(SHADER_NAMES[i], nullptr, g_ui.shader == i)) { g_ui.shader = i; Setting_save(); }
       ImGui::EndMenu();
     }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Settings...")) out.settings = true;
     ImGui::EndMenu();
   }
   if (!status.empty())
     ImGui::TextDisabled("%s", status.c_str());
   const std::string current = std::string("Speed ") + speed::badge(speedPercent);
   ImGui::SameLine();
-  ImGui::SetCursorScreenPos(ImVec2(ImGui::GetIO().DisplaySize.x - ImGui::CalcTextSize(current.c_str()).x - 14,
-                                   ImGui::GetCursorScreenPos().y));
-  if (speedPercent == speed::kNormal) ImGui::TextDisabled("%s", current.c_str());
-  else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(UI_Accent(1.0f)), "%s", current.c_str());
+  const float right = ImGui::GetIO().DisplaySize.x - ImGui::CalcTextSize(current.c_str()).x - 14;
+  if (right >= ImGui::GetCursorScreenPos().x) {
+    ImGui::SetCursorScreenPos(ImVec2(right, ImGui::GetCursorScreenPos().y));
+    if (speedPercent == speed::kNormal) ImGui::TextDisabled("%s", current.c_str());
+    else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(UI_Accent(1.0f)), "%s", current.c_str());
+  }
   ImGui::EndMainMenuBar();
 }
 
@@ -266,6 +270,7 @@ GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, GameBoyColor 
     next_draw = now > next_draw + kDrawPeriod ? now + kDrawPeriod : next_draw + kDrawPeriod;
   }
 
+  UI_refreshLook();
   ImGui_ImplOpenGL3_NewFrame();
   ImGui_ImplSDL3_NewFrame();
   ImGui::NewFrame();

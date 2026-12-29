@@ -1,4 +1,5 @@
 #include "CheatWin.h"
+#include "UI.h"
 #include "../CheatEngine/CheatManager.h"
 #include "imgui.h"
 #include <algorithm>
@@ -93,8 +94,8 @@ void CheatWindow::draw(CheatManager &cheats, const std::string &game) {
     resetForm();
 
   const ImGuiViewport *vp = ImGui::GetMainViewport();
-  const ImVec2 size(std::max(360.0f, std::min(620.0f, vp->WorkSize.x - 24.0f)),
-                    std::max(340.0f, std::min(500.0f, vp->WorkSize.y - 24.0f)));
+  const ImVec2 size(std::max(360.0f, std::min(UI_px(620), vp->WorkSize.x - 24.0f)),
+                    std::max(340.0f, std::min(UI_px(500), vp->WorkSize.y - 24.0f)));
   ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
   ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
   if (ImGui::Begin("Cheats", &open_, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
@@ -158,7 +159,7 @@ void CheatWindow::drawList(CheatManager &cheats, float height) {
   if (!ImGui::BeginTable("cheats", 5, flags, ImVec2(0, height)))
     return;
   ImGui::TableSetupScrollFreeze(0, 1);
-  ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 38.0f);
+  ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, UI_px(38));
   ImGui::TableSetupColumn("Description", ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableSetupColumn("Code", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("000-000-000").x);
   ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Game Genie").x + 14.0f);
@@ -285,14 +286,14 @@ void CheatWindow::drawDeleteConfirm(CheatManager &cheats) {
     cellText(c->cc.txt.c_str(), true);
   }
   ImGui::Spacing();
-  if (ImGui::Button("Delete", ImVec2(100, 0))) {
+  if (ImGui::Button("Delete", ImVec2(UI_px(100), 0))) {
     cheats.rmv(deleting_);
     commit(cheats, "Cheat deleted");
     deleting_ = 0;
     ImGui::CloseCurrentPopup();
   } else {
     ImGui::SameLine();
-    if (ImGui::Button("Keep", ImVec2(100, 0)) || gone) {
+    if (ImGui::Button("Keep", ImVec2(UI_px(100), 0)) || gone) {
       deleting_ = 0;
       ImGui::CloseCurrentPopup();
     }

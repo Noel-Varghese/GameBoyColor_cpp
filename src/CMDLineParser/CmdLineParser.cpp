@@ -7,7 +7,7 @@ using namespace std;
 TCmdLineParser::TCmdLineParser():m_RomFileName(""), m_logLevel(-1), m_HelpReq(false), m_ForceDMG(false),m_ModelSet(false), m_Model(HwModel::DMG), m_TestMode(false) , m_MaxSeconds(120){
 }
 void TCmdLineParser::PrintHelpMessage(){
-  cout<<"Usage: gbc [options] [rom]" << endl;
+  cout<<"Usage: learnboy [options] [rom]" << endl;
   cout<<"options: "<<endl;
   cout<<"\t -h, --help \t\t Display this help information"<<endl;
   cout<<"\t -r, --RomFileName \t\t set the rom file path to be used"<<endl;

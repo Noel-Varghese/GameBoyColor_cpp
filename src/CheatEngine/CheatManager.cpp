@@ -6,7 +6,8 @@
 #include <system_error>
 
 namespace {
-const char *const kHeader = "# GBC cheats: enabled<TAB>code<TAB>description";
+const char *const kHeader = "# LearnBoy cheats: enabled<TAB>code<TAB>description";
+const char *const kOldHeader = "# GBC cheats: enabled<TAB>code<TAB>description";
 
 std::string tidy(const std::string &in) {
   std::string out = in;
@@ -158,7 +159,7 @@ void CheatManager::load(const std::string &pth) {
   while (std::getline(f, line)) {
     if (!line.empty() && line.back() == '\r')
       line.pop_back();
-    if (line.empty() || line == kHeader)
+    if (line.empty() || line == kHeader || line == kOldHeader)
       continue;
     bool ok = false;
     std::string error = "expected enabled<TAB>code<TAB>description";

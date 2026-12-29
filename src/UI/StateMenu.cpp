@@ -82,10 +82,11 @@ void drawCard(const Card &card, float width, StateRequest &request) {
   const bool saving = mode == StateMenuMode::Save;
   const bool canPick = saving || info.status == SlotStatus::Ready;
   const float text_h = ImGui::GetTextLineHeight();
-  const float inner = width - 2 * kCardPad;
+  const float pad = UI_px(kCardPad);
+  const float inner = width - 2 * pad;
   const float preview_h = std::floor(inner * savestate::kThumbH / savestate::kThumbW);
-  const float body_h = kCardPad + preview_h + cardTextHeight();
-  const float height = body_h + ImGui::GetFrameHeight() + kCardPad;
+  const float body_h = pad + preview_h + cardTextHeight();
+  const float height = body_h + ImGui::GetFrameHeight() + pad;
 
   ImGui::PushID(info.slot);
   ImGui::BeginGroup();
@@ -107,7 +108,7 @@ void drawCard(const Card &card, float width, StateRequest &request) {
   dl->AddRectFilled(p, end, IM_COL32(28, 28, 31, 255), kCardRounding);
   dl->AddRect(p, end, lit ? UI_Accent(0.95f) : IM_COL32(60, 60, 66, 255), kCardRounding, 0, lit ? 2.0f : 1.0f);
 
-  const ImVec2 a(p.x + kCardPad, p.y + kCardPad), b(a.x + inner, a.y + preview_h);
+  const ImVec2 a(p.x + pad, p.y + pad), b(a.x + inner, a.y + preview_h);
   if (card.preview) {
     const ImU32 tint = info.status == SlotStatus::Ready ? IM_COL32_WHITE : IM_COL32(255, 255, 255, 90);
     dl->AddImage((ImTextureID)(intptr_t)card.preview, a, b, ImVec2(0, 0), ImVec2(1, 1), tint);
@@ -119,7 +120,7 @@ void drawCard(const Card &card, float width, StateRequest &request) {
                 IM_COL32(130, 130, 138, 255), none);
   }
 
-  const ImU32 bright = IM_COL32(240, 240, 240, 255), dim = IM_COL32(150, 150, 158, 255),
+  const ImU32 bright = ImGui::GetColorU32(ImGuiCol_Text), dim = IM_COL32(150, 150, 158, 255),
               warn = IM_COL32(240, 130, 110, 255);
   std::string title, detail;
   ImU32 title_color = bright;
@@ -200,7 +201,7 @@ void drawHeader(GameBoyColor &gb, const std::string &rom) {
   ImGui::EndGroup();
   const ImVec2 below = ImGui::GetCursorPos();
 
-  constexpr float button = 68.0f, gap = 4.0f, apart = 16.0f;
+  const float button = UI_px(68), gap = UI_px(4), apart = UI_px(16);
   const float buttons = 3 * button + gap + apart;
   const float text = std::max(ImGui::CalcTextSize("Save state").x, ImGui::CalcTextSize(title.c_str()).x);
   const bool beside = text + apart + buttons <= width; 
@@ -218,21 +219,21 @@ void drawHeader(GameBoyColor &gb, const std::string &rom) {
 }
 
 void drawGrid(StateRequest &request) {
-  constexpr float inset = 8.0f; 
+  const float inset = UI_px(8), space = UI_px(kGap), pad = UI_px(kCardPad);
   ImGui::BeginChild("slots");
   const float avail = ImGui::GetContentRegionAvail().x - 2 * inset;
-  const int columns = std::max(1, (int)((avail + kGap) / (kMinCardWidth + kGap)));
-  float width = std::floor((avail - kGap * (columns - 1)) / columns);
+  const int columns = std::max(1, (int)((avail + space) / (UI_px(kMinCardWidth) + space)));
+  float width = std::floor((avail - space * (columns - 1)) / columns);
  
-  const float fixed = 2 * kCardPad + cardTextHeight() + ImGui::GetFrameHeight();
+  const float fixed = 2 * pad + cardTextHeight() + ImGui::GetFrameHeight();
   const float preview = ImGui::GetContentRegionAvail().y - 2 * inset - fixed;
-  const float tallest = std::floor(preview * savestate::kThumbW / savestate::kThumbH) + 2 * kCardPad;
-  width = std::min(width, std::max(tallest, kSmallestCardWidth));
-  const float row = columns * width + (columns - 1) * kGap;
+  const float tallest = std::floor(preview * savestate::kThumbW / savestate::kThumbH) + 2 * pad;
+  width = std::min(width, std::max(tallest, UI_px(kSmallestCardWidth)));
+  const float row = columns * width + (columns - 1) * space;
   const float indent = inset + std::floor(std::max(0.0f, avail - row) / 2);
   ImGui::Dummy(ImVec2(0, 2));
   ImGui::Indent(indent);
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(kGap, kGap));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(space, space));
   for (int i = 0; i < (int)cards.size(); i++) {
     if (i % columns)
       ImGui::SameLine();
@@ -260,12 +261,12 @@ void drawConfirm(StateRequest &request) {
                                   : "The state already in this slot is replaced.");
   ImGui::Dummy(ImVec2(0, 4));
   bool done = false;
-  if (ImGui::Button(erase ? "Delete" : "Overwrite", ImVec2(120, 0))) {
+  if (ImGui::Button(erase ? "Delete" : "Overwrite", ImVec2(UI_px(120), 0))) {
     request = confirm;
     done = true;
   }
   ImGui::SameLine();
-  if (ImGui::Button("Cancel", ImVec2(120, 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+  if (ImGui::Button("Cancel", ImVec2(UI_px(120), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     done = true;
   if (done || confirm.kind == StateRequest::None) {
     confirm = {};
@@ -303,7 +304,7 @@ StateRequest StateMenu_draw(GameBoyColor &gb, const std::string &rom) {
   }
   const ImVec2 ds = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowPos(ImVec2(ds.x * 0.5f, ds.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-  ImGui::SetNextWindowSize(ImVec2(std::min(ds.x - 24.0f, 800.0f), std::min(ds.y - 24.0f, 640.0f)));
+  ImGui::SetNextWindowSize(ImVec2(std::min(ds.x - 24.0f, UI_px(800)), std::min(ds.y - 24.0f, UI_px(640))));
   if (!ImGui::IsPopupOpen(kWindowId))
     ImGui::OpenPopup(kWindowId);
 

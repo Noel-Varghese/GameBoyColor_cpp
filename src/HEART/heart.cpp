@@ -4,6 +4,7 @@
 #include "../LINK/LinkedState.h"
 #include "../SAVES/SaveStore.h"
 #include "../UI/SavesTab.h"
+#include "../UI/DataDir.h"
 #include "../UI/UI.h"
 #include "../Video/Video.h"
 #include "../UI/GameUI.h"
@@ -65,7 +66,7 @@ static bool coreLoadRom(const std::string& path){
   return gb.load(path);
 }
 
-static std::string coreLauncher(bool canResume = false, const char *banner = nullptr) {
+static std::string coreLauncher(bool canResume = false, const char *banner = nullptr, bool settings = false) {
   std::vector<std::string> running;
   for (int i = 0; i < linked.count(); i++) {
     Cartridge &cart = linked.seat(i).cart;
@@ -74,7 +75,9 @@ static std::string coreLauncher(bool canResume = false, const char *banner = nul
     running.push_back(cart.SavePath());
   }
   SavesTab_set(saves.get(), running);
-  return UIRunLauncher(canResume, banner);
+  const std::string picked = UIRunLauncher(canResume, banner, settings);
+  linked.set_volume(g_ui.volume / 100.0f);
+  return picked;
 }
 
 static void coreTestFinished(int code);
@@ -122,7 +125,7 @@ int coreInit(int argc, char** argv){
 
   if(!parser.isRomFileSet()){
     if (test_mode) {
-      Log_ERROR("NO ROM GIVEN, RUN: ./gbc -r <game>.gbc");
+      Log_ERROR("NO ROM GIVEN, RUN: ./learnboy -r <game>.gbc");
       return CORE_FAIL;
     }
     launcher_mode = true;
@@ -137,7 +140,7 @@ int coreInit(int argc, char** argv){
     if (launcher_mode)
       UI_LauncherSize(&win_w, &win_h);
     Video_setAttributes();
-    window = SDL_CreateWindow("GBC", win_w, win_h,
+    window = SDL_CreateWindow("LearnBoy", win_w, win_h,
                               SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
     if(!window){
       Log_ERROR(std::string("SDL_CreateWindow failed: ") + SDL_GetError());
@@ -151,9 +154,12 @@ int coreInit(int argc, char** argv){
     }
 
     UI_init(window);
-    char *data_dir = SDL_GetPrefPath("GBC", "GBC");
-    saves = std::make_unique<SaveStore>(data_dir ? data_dir : "gbc_data");
-    SDL_free(data_dir);
+    if (launcher_mode) {
+      UI_LauncherSize(&win_w, &win_h);
+      SDL_SetWindowSize(window, win_w, win_h);
+      SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
+    saves = std::make_unique<SaveStore>(DataDir());
     gb.saves = saves.get();
     linked.set_volume(g_ui.volume / 100.0f);
   }
@@ -180,12 +186,12 @@ static void coreGameWindow() {
     SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &screen);
     for (;; scale--) {
       w = (SCREEN_WIDTH * scale + 2 * UI_LINK_PAD) * 2;
-      h = (SCREEN_HEIGHT * scale + UI_LINK_LABEL_H + UI_LINK_PAD) * rows + UI_MENU_H;
+      h = (SCREEN_HEIGHT * scale + UI_LinkLabelHeight() + UI_LINK_PAD) * rows + UI_MenuHeight();
       if (scale == 1 || (w <= screen.w && h <= screen.h)) break;
     }
     SDL_SetWindowSize(window, w, h);
   } else {
-    SDL_SetWindowSize(window, SCREEN_WIDTH * SCALE, SCREEN_HEIGHT * SCALE + UI_MENU_H);
+    SDL_SetWindowSize(window, SCREEN_WIDTH * SCALE, SCREEN_HEIGHT * SCALE + UI_MenuHeight());
   }
   SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
 }
@@ -359,7 +365,7 @@ void coreOnFrame() {
 
     std::string next = ui.load;
     bool adding = ui.link_add;
-    if (ui.library || adding) {
+    if (ui.library || ui.settings || adding) {
       if (coreWindowIsNormal()) {   
         int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;   
         UI_LauncherSize(&lw, &lh);   
@@ -367,7 +373,7 @@ void coreOnFrame() {
         SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);   
       }
       const std::string banner = "Pick the game for player " + std::to_string(linked.count() + 1) + ". Esc = cancel";
-      next = coreLauncher(true, adding ? banner.c_str() : nullptr);
+      next = coreLauncher(true, adding ? banner.c_str() : nullptr, ui.settings && !adding);
       if (next.empty()) { quit_req = true; return; }
       if (next == UI_RESUME) { next.clear(); adding = false; }
       else if (!linked.linked()) gb.save_slot = 1;
@@ -407,16 +413,7 @@ void coreOnFrame() {
     linked.active().apu.rebuffer();
   }
   
-  const bool *keys = SDL_GetKeyboardState(nullptr);
-  uint8_t pressed = 0;
-  if (keys[SDL_SCANCODE_D]) pressed |= JOY_RIGHT;// D
-  if (keys[SDL_SCANCODE_A]) pressed |= JOY_LEFT; // A
-  if (keys[SDL_SCANCODE_W]) pressed |= JOY_UP; // W
-  if (keys[SDL_SCANCODE_S]) pressed |= JOY_DOWN;// S
-  if (keys[SDL_SCANCODE_K]) pressed |= JOY_A; // K
-  if (keys[SDL_SCANCODE_L]) pressed |= JOY_B; // L
-  if (keys[SDL_SCANCODE_RSHIFT] || keys[SDL_SCANCODE_BACKSPACE]) pressed |= JOY_SELECT; // RIGHT SHIFT
-  if (keys[SDL_SCANCODE_RETURN]) pressed |= JOY_START; // BACKSPACE
+  const uint8_t pressed = Keys_pressed(SDL_GetKeyboardState(nullptr), g_ui.keys);
   //   was: Joypad_set(ui.typing ? 0:pressed);
   linked.set_buttons(typing ? 0:pressed);
   const uint64_t dots_done = linked.clock() - paced_dot;
