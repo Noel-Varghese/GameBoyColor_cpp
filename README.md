@@ -2,7 +2,7 @@
 
 A Game Boy Color emulator I'm writing from scratch in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
 
-> **Status:** work in progress, started in October 2026. The core runs real games and passes 300+ Mooneye tests so far. The UI, cheats, shaders and link cable are still ahead of me.
+> **Status:** work in progress, started in October 2026. The core runs real games, passes 110 of the 111 Mooneye ROMs I test, and passes `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. Shaders and the link cable are still ahead of me.
 
 ## What I'm aiming for
 
@@ -43,18 +43,25 @@ The link layer is one small interface with swappable backends. The emulator core
 ```
 src/        the emulator itself, shared by every platform
   APU/        audio
+  CORE/       GameBoyColor: one whole console in one object
   CPU/        the processor
   Cartridge/  ROM loading, mappers (MBC) and save files
+  CheatEngine/    cheat codes
   CMDLineParser/  command line options
-  HEART/      the core: start up, main loop, shut down
+  HEART/      start up, main loop, shut down
   JOYPAD/     input
+  LINK/       linked state: 2 to 4 games side by side
   Log/        logger
   MODEL/      hardware models (DMG, MGB, SGB, CGB, ...)
   Memory/     the memory bus
   PPU/        graphics
+  SAVES/      save folders, ROM hash and backups
+  STATE/      save states
   TIMER/      timers
+  UI/         game picker, menus, cheats and the Sav tab
+  Video/      window and screen
   ROM/        test ROMs (not in git, bring your own)
-GUI/        Dear ImGui code: game picker, cheats menu, settings (coming soon)
+GUI/        Dear ImGui
 PLATFORM/   per-OS bits: Linux, Window, MacOS, IOS, Android
 ```
 
@@ -70,9 +77,9 @@ The emulator code lives in `src/`. Anything that only matters for one operating 
 - [x] 5. Cartridge MBCs and save files
 - [ ] 6. CGB features (colour, banks, HDMA, double speed)
 - [ ] 7. APU (audio)
-- [ ] 8. Save states and fast forward
+- [x] 8. Save states and fast forward
 - [ ] 9. Shaders
-- [ ] 10. Cheats menu
+- [x] 10. Cheats menu
 - [ ] 11. Accurate serial port
 - [ ] 12. Link layer and self-trade
 - [ ] 13. TCP backend
@@ -115,16 +122,44 @@ The binary lands in the repo root as `gbc`:
 
 ## Save files
 
-Battery saves are written next to the ROM as `<romname>.sav` for now. I plan to move them to a per-user folder (`%AppData%` on Windows, `~/.local/share` on Linux) and name them after a hash of the ROM, so renaming a ROM never loses your progress.
+Saves live in one per-user folder, not next to your ROMs:
+
+- Linux: `~/.local/share/GBC/GBC/`
+- Windows: `%APPDATA%\GBC\GBC\`
+- macOS: `~/Library/Application Support/GBC/GBC/`
+
+```
+GBC/GBC/
+  SAV/        battery saves (.sav)
+    BCK/      backups
+  STATES/     save states, each with its screenshot inside
+  games.idx   which save belongs to which game
+```
+
+**Renaming a ROM keeps your save.** A game is recognised by a hash of the ROM file, not by its name.
+
+- An old save next to a ROM (`a.sav` beside `a.gb`) is copied in the first time you run that ROM, so run it once before renaming it.
+- A patched or hacked ROM has a different hash, so it counts as a new game.
+- Cheat files still go by the ROM's file name.
+
+### The Sav tab
+
+The **Sav** tab in the game picker lists your saves: export, rename, replace (import) and delete. Backups can be restored or removed. For a game that is running, use **File > Import save** or **Export save** instead.
+
+### Import and export
+
+- **Export** gives you a normal `.sav` that other emulators can read.
+- **Import** copies your current save to `SAV/BCK/`, then the game uses the imported file.
+- Files of the wrong size are refused. A save from another game with the same size can't be detected, which is what the backup is for.
 
 ## Testing
 
 I'm testing against:
 
-- Mooneye test suite (300+ passing so far)
+- Mooneye test suite (110 of 111 ROMs passing)
 - Blargg: `cpu_instrs`, `instr_timing`, `interrupt_time`, `dmg_sound`
 - age-test-roms
-- Still to do: `dmg-acid2` and `cgb-acid2`
+- `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell` (all passing)
 
 The test ROMs are not part of the repo (they live in `src/ROM/` locally and git ignores them).
 
@@ -138,6 +173,7 @@ This project does not include any copyrighted ROMs or BIOS files. You need to su
 - [gbdev.io](https://gbdev.io/) - community resources and test ROMs
 - [Mooneye test suite](https://github.com/Gekkio/mooneye-test-suite) - accuracy tests
 - [age-test-roms](https://github.com/c-sp/age-test-roms) - more accuracy tests
+- [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon - my PPU and CPU write timing follow it (Expat/MIT licence, see `src/PPU/PPU.h`)
 
 ## License
 

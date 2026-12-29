@@ -36,6 +36,7 @@ public:
 private:
   void cable();
   std::string save_for(const std::string &rom, int seat);
+  int slot_for(const std::string &rom, int seat);
 
   GameBoyColor &first_;
   std::vector<std::unique_ptr<GameBoyColor>> extra_;

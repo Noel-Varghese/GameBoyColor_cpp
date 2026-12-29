@@ -1,5 +1,6 @@
 #include "GameBoyColor.h"
 #include "../Log/logger.h"
+#include "../SAVES/SaveStore.h"
 #include "../STATE/StateStream.h"
 
 GameBoyColor::GameBoyColor() = default;
@@ -20,7 +21,10 @@ int GameBoyColor::sgb_header_ones() {
 }
 
 bool GameBoyColor::load(const std::string &path, const std::string &save_path) {
-  if (!cart.load(path.c_str(), save_path))
+  SaveStore::Paths stored;
+  if (save_path.empty() && saves)
+    saves->open(path, save_slot, stored);
+  if (!cart.load(path.c_str(), save_path.empty() ? stored.sav : save_path))
     return false;
   cart.print_info();
 
@@ -55,7 +59,9 @@ bool GameBoyColor::load(const std::string &path, const std::string &save_path) {
   total_dots = 0;
 
   rom_ = path;
-  state_ = save_path.empty() ? path : save_path;
+  state_ = !stored.states.empty() ? stored.states : save_path.empty() ? path : save_path;
+  if (!stored.sav.empty())
+    saves->remember_size(stored.sav, cart.ram_size());
   return true;
 }
 

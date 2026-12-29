@@ -1,5 +1,6 @@
 #include "LinkedState.h"
 #include "../Log/logger.h"
+#include "../SAVES/SaveStore.h"
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -20,6 +21,18 @@ std::string LinkedState::save_for(const std::string &rom, int who) {
   return "";
 }
 
+int LinkedState::slot_for(const std::string &rom, int who) {
+  const uint64_t hash = SaveStore::hash_rom(rom);
+  bool used[kMaxSeats + 2] = {};
+  for (int i = 0; i < count(); i++)
+    if (i != who && SaveStore::hash_rom(seat(i).rom_path()) == hash)
+      used[seat(i).save_slot] = true;
+  int slot = 1;
+  while (used[slot])
+    slot++;
+  return slot;
+}
+
 bool LinkedState::add(const std::string &rom) {
   if (count() >= kMaxSeats)
     return false;
@@ -29,7 +42,13 @@ bool LinkedState::add(const std::string &rom) {
   console->model_forced = first_.model_forced;
   console->forced_model = first_.forced_model;
   console->apu.set_headless(true);
-  if (!console->load(rom, save_for(rom, who)))
+  console->saves = first_.saves;
+  std::string save;
+  if (console->saves)
+    console->save_slot = slot_for(rom, who);
+  else
+    save = save_for(rom, who);
+  if (!console->load(rom, save))
     return false;
   console->apu.set_speed(speed_);
 
@@ -49,10 +68,19 @@ bool LinkedState::add(const std::string &rom) {
 
 bool LinkedState::load(int who, const std::string &rom) {
   GameBoyColor &console = seat(who);
-  const bool own = rom == console.rom_path() && console.state_path() != rom;
-  const std::string save = own ? console.state_path() : save_for(rom, who);
-  if (!console.load(rom, save))
+  const int old_slot = console.save_slot;
+  std::string save;
+  if (console.saves) {
+    if (rom != console.rom_path())
+      console.save_slot = slot_for(rom, who);
+  } else {
+    const bool own = rom == console.rom_path() && console.state_path() != rom;
+    save = own ? console.state_path() : save_for(rom, who);
+  }
+  if (!console.load(rom, save)) {
+    console.save_slot = old_slot;
     return false;
+  }
   done_[who] = 0;
   crashed_[who] = false;
   refresh_picture(who);

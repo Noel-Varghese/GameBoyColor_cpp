@@ -15,6 +15,6 @@ extern UISetting g_ui;
 void Setting_load();
 void Setting_save();
 
-enum class Pick { None, Rom, RomFolder, ImportSave, ExportSave };
+enum class Pick { None, Rom, RomFolder, ImportSave, ExportSave, ListImport, ListExport };
 void Dialog_open(Pick what, SDL_Window *win, const std::string &start = "");
 Pick Dialog_poll(std::string& path);

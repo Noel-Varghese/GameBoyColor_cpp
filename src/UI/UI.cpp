@@ -6,6 +6,7 @@
 #include "../Video/Shaders.h"
 #include "AppState.h"
 #include "GameUI.h"
+#include "SavesTab.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
@@ -239,11 +240,13 @@ static void DrawLauncherUI() {
   ImGui::BeginChild("content", ImVec2(0, 0));
   ImGui::Indent(16);
   const float cw = ImGui::GetContentRegionAvail().x - 16;
-  drawPathBar(cw - 150);                                    
-  ImGui::SameLine();                                        
-  if (ImGui::Button("File location", ImVec2(130, 42)))
-    Dialog_open(Pick::RomFolder, ui_window, rom_dir);
-  ImGui::Dummy(ImVec2(0, 10));
+  if (current_tab != Tab::Sav) {
+    drawPathBar(cw - 150);
+    ImGui::SameLine();
+    if (ImGui::Button("File location", ImVec2(130, 42)))
+      Dialog_open(Pick::RomFolder, ui_window, rom_dir);
+    ImGui::Dummy(ImVec2(0, 10));
+  }
   if (current_tab == Tab::Games) {
     if (games.empty())
       ImGui::TextWrapped("No .gb or .gbc files found in that folder.");
@@ -275,7 +278,7 @@ static void DrawLauncherUI() {
     for (int i = 0; i < SHADER_COUNT; i++)
       if (ImGui::RadioButton(SHADER_NAMES[i], &g_ui.shader, i)) Setting_save();
   } else {
-    ImGui::TextDisabled("%s: coming soon", labels[(int)current_tab]);
+    SavesTab_draw(ui_window, cw);
   }
   ImGui::Unindent(16);
   ImGui::EndChild();
@@ -319,6 +322,7 @@ std::string UIRunLauncher(bool canResume, const char *banner) {
     std::string picked;
     const Pick what = Dialog_poll(picked);
     if (what == Pick::Rom) launch_path = picked;
+    else if (what == Pick::ListImport || what == Pick::ListExport) SavesTab_picked(what, picked);
     else if (what == Pick::RomFolder) {
       rom_dir = g_ui.rom_dir = std::filesystem::path(picked).string();
       Setting_save();

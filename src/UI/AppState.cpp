@@ -85,7 +85,9 @@ void Dialog_open(Pick what, SDL_Window* win, const std::string& start) {
   switch (what) {
   case Pick::Rom:        SDL_ShowOpenFileDialog(onPicked, ud, win, rom, 1, at, false); break;
   case Pick::RomFolder:  SDL_ShowOpenFolderDialog(onPicked, ud, win, at, false); break;
+  case Pick::ListImport:
   case Pick::ImportSave: SDL_ShowOpenFileDialog(onPicked, ud, win, sav, 1, at, false); break;
+  case Pick::ListExport:
   case Pick::ExportSave: SDL_ShowSaveFileDialog(onPicked, ud, win, sav, 1, at); break;
   default: break;
   }

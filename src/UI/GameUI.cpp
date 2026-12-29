@@ -3,6 +3,7 @@
 #include "UI.h"
 #include "../HEART/speed.h"
 #include "../CORE/GameBoyColor.h"
+#include "../SAVES/SaveStore.h"
 #include "CheatWin.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
@@ -127,26 +128,30 @@ static void drawGame(SDL_Window* win, const uint32_t* pixels, int top) {
   show(dst);
 }
 
-static void exportSave(Cartridge &cart, const std::string &to) {
-  cart.sav_ram();
-  fs::path dest = to;
-  if (!dest.has_extension()) dest += ".sav";
-  std::error_code ec;
-  fs::copy_file(cart.SavePath(), dest, fs::copy_options::overwrite_existing, ec);
-  status = ec ? "Export failed: " + ec.message() : "Save exported";
+static std::string dialog_save;
+
+static void exportSave(GameBoyColor &gb, const std::string &to) {
+  if (!gb.saves || gb.cart.SavePath() != dialog_save)
+    status = "The game changed, nothing was exported";
+  else if (!gb.cart.sav_ram())
+    status = "Could not write the save, nothing was exported";
+  else
+    gb.saves->export_to(gb.cart.SavePath(), to, status);
+  showToast(status);
 }
 
-static bool importSave(Cartridge& cart, const std::string& from) {
-  std::error_code ec;
-  const auto size = fs::file_size(from, ec);
-  if (ec || size < cart.ram_size()) { status = "Not a valid save for this game"; return false; }
-  const std::string sav = cart.SavePath();
-  cart.sav_ram();
-  fs::copy_file(sav, sav + ".bak", fs::copy_options::overwrite_existing, ec);   // backup
-  cart.Unload();   // stops the reload writing the old RAM over the new file
-  fs::copy_file(from, sav, fs::copy_options::overwrite_existing, ec);
-  status = ec ? "Import failed: " + ec.message() : "Save imported";
-  return true;
+static bool importSave(GameBoyColor &gb, const std::string &from) {
+  bool done = false;
+  if (!gb.saves || gb.cart.SavePath() != dialog_save)
+    status = "The game changed, nothing was imported";
+  else if (!gb.cart.sav_ram())
+    status = "Could not write the current save, nothing was imported";
+  else
+    done = gb.saves->import(gb.cart.SavePath(), from, status);
+  if (done)
+    gb.cart.Unload();
+  showToast(status, !done);
+  return done;
 }
 
 static void menuBar(SDL_Window* win, GameBoyColor& gb, int speedPercent, const GameUIScreens &screens,
@@ -157,8 +162,15 @@ static void menuBar(SDL_Window* win, GameBoyColor& gb, int speedPercent, const G
     if (ImGui::MenuItem("Open ROM...")) Dialog_open(Pick::Rom, win, g_ui.rom_dir);
     if (ImGui::MenuItem("Change game")) out.library = true;
     ImGui::Separator();
-    if (ImGui::MenuItem("Import save...")) Dialog_open(Pick::ImportSave, win, cart.SavePath());
-    if (ImGui::MenuItem("Export save...")) Dialog_open(Pick::ExportSave, win, cart.SavePath());
+    const fs::path beside = fs::path(gb.rom_path()).parent_path() / fs::path(cart.SavePath()).filename();
+    if (ImGui::MenuItem("Import save...", nullptr, false, cart.has_battery())) {
+      dialog_save = cart.SavePath();
+      Dialog_open(Pick::ImportSave, win, beside.string());
+    }
+    if (ImGui::MenuItem("Export save...", nullptr, false, cart.has_battery())) {
+      dialog_save = cart.SavePath();
+      Dialog_open(Pick::ExportSave, win, beside.string());
+    }
     ImGui::Separator();
     if (ImGui::MenuItem("Quit")) out.quit = true;
     ImGui::EndMenu();
@@ -224,7 +236,6 @@ static void menuBar(SDL_Window* win, GameBoyColor& gb, int speedPercent, const G
 
 GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, GameBoyColor &gb,
                           const std::string &rom, int speedPercent, const GameUIScreens &screens) {
-  Cartridge &cart = gb.cart;
   CheatManager &cheats = gb.cheats;
   GameUIResult out;
   SDL_Event e;
@@ -239,8 +250,8 @@ GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, GameBoyColor 
   std::string path;
   switch (Dialog_poll(path)) {
   case Pick::Rom: out.load = path; break;
-  case Pick::ImportSave: if (importSave(cart, path)) out.load = rom; break;
-  case Pick::ExportSave: exportSave(cart, path); break;
+  case Pick::ImportSave: if (importSave(gb, path)) out.load = rom; break;
+  case Pick::ExportSave: exportSave(gb, path); break;
   default: break;
   }
 

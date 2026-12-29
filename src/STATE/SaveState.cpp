@@ -3,6 +3,7 @@
 #include "StateStream.h"
 #include "../CORE/GameBoyColor.h"
 #include "../Log/logger.h"
+#include "../SAVES/SaveStore.h"
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -152,7 +153,9 @@ constexpr size_t kCrcSize = 4;
     std::error_code ec;
     if (!fs::exists(gb.cart.SavePath(), ec))
       return true;
-    fs::copy_file(gb.cart.SavePath(), gb.cart.SavePath() + ".before-load", fs::copy_options::overwrite_existing, ec);
+    const fs::path copy = gb.saves ? gb.saves->before_load_path(gb.state_path())
+                                   : fs::path(gb.cart.SavePath() + ".before-load");
+    fs::copy_file(gb.cart.SavePath(), copy, fs::copy_options::overwrite_existing, ec);
     return !ec;
   }
 

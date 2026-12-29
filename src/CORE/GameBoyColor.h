@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 
+class SaveStore;
 class StateStream;
 
 struct GameBoyColor {
@@ -24,6 +25,8 @@ struct GameBoyColor {
   bool model_forced = false;
   HwModel forced_model = HwModel::DMG;
   bool load_cheats = true;
+  SaveStore *saves = nullptr;
+  int save_slot = 1;
 
   bool load(const std::string &rom, const std::string &save_path = "");
   bool step();

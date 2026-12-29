@@ -2,6 +2,8 @@
 #include "../CORE/GameBoyColor.h"
 #include "../UI/AppState.h"
 #include "../LINK/LinkedState.h"
+#include "../SAVES/SaveStore.h"
+#include "../UI/SavesTab.h"
 #include "../UI/UI.h"
 #include "../Video/Video.h"
 #include "../UI/GameUI.h"
@@ -20,6 +22,7 @@
 #include <chrono>//provides tools for handling time, including durations (time intervals), time points (specific moments), and clocks (sources of time), which are used for measuring execution time, creating delays, and scheduling events
 #include <thread>//provide multithreading
 #include <string>
+#include <memory>
 
 static constexpr int SCREEN_WIDTH = 160, SCREEN_HEIGHT = 144, SCALE = 4;
 static constexpr uint32_t CYCLES_PER_FRAME = GameBoyColor::kDotsPerFrame;
@@ -37,6 +40,7 @@ hece giving us 16742706
  */
 //---->hence gameBoy runs at 59.73 fps
 
+static std::unique_ptr<SaveStore> saves;
 static GameBoyColor gb;
 static LinkedState linked(gb);
 static SDL_Window* window = nullptr;
@@ -57,7 +61,20 @@ static HwModel opt_model = HwModel::DMG;
 static int speed_percent = speed::kNormal;
 
 static bool coreLoadRom(const std::string& path){
+  if (path != gb.rom_path()) gb.save_slot = 1;
   return gb.load(path);
+}
+
+static std::string coreLauncher(bool canResume = false, const char *banner = nullptr) {
+  std::vector<std::string> running;
+  for (int i = 0; i < linked.count(); i++) {
+    Cartridge &cart = linked.seat(i).cart;
+    if (!cart.has_battery()) continue;
+    cart.sav_ram();
+    running.push_back(cart.SavePath());
+  }
+  SavesTab_set(saves.get(), running);
+  return UIRunLauncher(canResume, banner);
 }
 
 static void coreTestFinished(int code);
@@ -134,6 +151,10 @@ int coreInit(int argc, char** argv){
     }
 
     UI_init(window);
+    char *data_dir = SDL_GetPrefPath("GBC", "GBC");
+    saves = std::make_unique<SaveStore>(data_dir ? data_dir : "gbc_data");
+    SDL_free(data_dir);
+    gb.saves = saves.get();
     linked.set_volume(g_ui.volume / 100.0f);
   }
 
@@ -178,7 +199,7 @@ static void coreRestart() {
 void coreRun() {
   if (launcher_mode) {
     while (true) {
-      std::string path = UIRunLauncher();
+      std::string path = coreLauncher();
       if (path.empty()) return;                 
       if (coreLoadRom(path)) break;             
       Log_ERROR("could not load " + path);      
@@ -346,9 +367,10 @@ void coreOnFrame() {
         SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);   
       }
       const std::string banner = "Pick the game for player " + std::to_string(linked.count() + 1) + ". Esc = cancel";
-      next = UIRunLauncher(true, adding ? banner.c_str() : nullptr);
+      next = coreLauncher(true, adding ? banner.c_str() : nullptr);
       if (next.empty()) { quit_req = true; return; }
       if (next == UI_RESUME) { next.clear(); adding = false; }
+      else if (!linked.linked()) gb.save_slot = 1;
       coreGameWindow();
       frame_deadline = std::chrono::steady_clock::now();
     }
