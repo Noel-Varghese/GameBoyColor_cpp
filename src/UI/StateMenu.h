@@ -1,7 +1,7 @@
 #pragma once
 #include <string>
 
-class Cartridge;
+struct GameBoyColor;
 
 // The "Save state / Load state" window: a grid of slots with previews.
 // It only asks for actions; the main loop owns the machine and performs them.
@@ -18,5 +18,5 @@ void StateMenu_open(StateMenuMode mode);
 void StateMenu_close();
 bool StateMenu_isOpen();
 void StateMenu_refresh(); // slot files changed, read them again
-StateRequest StateMenu_draw(Cartridge &cart, const std::string &rom);
+StateRequest StateMenu_draw(GameBoyColor &gb, const std::string &rom);
 void StateMenu_shutdown(); // frees the preview textures

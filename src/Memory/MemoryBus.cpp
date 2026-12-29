@@ -7,7 +7,10 @@
 #include "../MODEL/Model.h"
 #include "../STATE/StateStream.h"
 #include "../CheatEngine/CheatManager.h"
+#include "../CPU/CPU.h"
+#include "../HEART/heart.h"
 #include "MemoryBus.h"
+#include "../CORE/GameBoyColor.h"
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -28,59 +31,6 @@ FF80	FFFE	High RAM (HRAM)
 FFFF	FFFF	Interrupt Enable register (IE)	
 */
 
-static Cartridge *cart = nullptr;
-static const CheatManager* cheatList = nullptr;
-static bool CGB_mode = false;
-static bool hw_CGB = false;
-
-static uint8_t VRAM [2][0x2000]; //8000 - 9FFF
-static uint8_t EXTERNAL_RAM[0x2000]; //A000 - BFFF
-static uint8_t WRAM[8][0x2000]; //C000 - DFFF
-/*
-  Game Boy Color has 2 VRAM and 8 working RAMs primarly to overcome the 8-bit CPU's 16-bit addressing limiter
-*/
-static uint8_t OAM[0xA0]; //FE00-FE9F
-static uint8_t IO[0x80]; //FF00-FF7F
-static uint8_t HRAM[0x7F]; //FF80 - FFFE
-static uint8_t IE_REGISTER = 0; //FFFF
-/*
-  Game Boy Color has two major visuals
-  1.Backgrounds and window tiles
-  2.sprites(characters, objects etc etc)
-*/
-static uint8_t BG_pallete[64];//for background and window tiles
-/*
-  GBC supports
-  ->8 bg palletes
-  ->4 color panels
-  ->2 bytes per color
-  hence, 8*4*2 = 64 elements
-*/
-static uint8_t OBJECT_pallete[64];//for sprites and objects
-
-static int VRAM_BANK = 0;//stores which bank is currently selected
-static int WRAM_BANK = 1;//stores which bank is currently selected
-
-static const int kDmaStartDelay = 2;
-static bool DMA_running = false;
-static int DMA_pos = 0;
-static uint16_t DMA_src = 0;
-static int DMA_startup = 0;
-static uint8_t DMA_pending = 0;
-static int DMA_clk_acc = 0;
-static bool serial_active = false;
-static int serial_bits = 0;
-
-//h-blank direct memory access
-static uint16_t hdma_source = 0;//stores where the data should be copied FROM
-static uint16_t hdma_destination = 0;//stores where the data should be copied TO
-static uint8_t hdma_remains = 0;//tracks how many blocks are left to transfer
-static bool hdma_IsActive = false;//checks if transfer is active or not
-
-//helps communicate serial output from the emulator
-//basically used for the Blargg test
-static std::string serial_log;
-static std::string serial_line;
 
 struct IODefault{
   uint8_t offset;
@@ -102,10 +52,10 @@ static const IODefault PowerUpCGB[]={
   {0x02, 0x7F}, {0x4D, 0x00}, {0x68, 0xC8}, {0x6A, 0xD0}, {0x6C, 0x00}, {0x70, 0x00},
 };
 
-void MemoryBus_init(Cartridge* c, bool CGB){
+void MemoryBus::init(Cartridge* c, bool CGB){
   cart = c;
   CGB_mode = CGB;
-  hw_CGB = ModelGet().CGB_Hardware;
+  hw_CGB = gb.model().CGB_Hardware;
   memset(VRAM, 0, sizeof(VRAM));
   memset(EXTERNAL_RAM, 0, sizeof(EXTERNAL_RAM));
   memset(WRAM, 0, sizeof(WRAM));
@@ -119,15 +69,38 @@ void MemoryBus_init(Cartridge* c, bool CGB){
   hdma_destination = 0;
   hdma_remains = 0;
   hdma_IsActive = false;
-  DMA_running = false;
-  DMA_pos = 0;
-  DMA_startup = 0;
+  hdma_copying = false;
+  hdma_allowOnWake = false;
+  DMA_dest = kDmaIdle;
+  DMA_src = 0;
   DMA_clk_acc = 0;
+  DMA_restarting = false;
   serial_active = false;
   serial_bits = 0;
   serial_log.clear();
   serial_line.clear();
   //initializer
+  {
+    uint16_t at = 0x0010;
+    for (uint8_t b : c->Nintendo_Logo())
+      for (int nib : {b >> 4, b & 0x0F}) {
+        uint8_t row = 0;
+        for (int i = 0; i < 4; i++)
+          if (nib & (1 << i))
+            row |= (uint8_t)(3 << (2 * i));
+        VRAM[0][at] = VRAM[0][at + 2] = row;
+        at += 4;
+      }
+    for (uint8_t v : {0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C}) {
+      VRAM[0][at] = v;
+      at += 2;
+    }
+    for (int i = 0; i < 12; i++) {
+      VRAM[0][0x1904 + i] = (uint8_t)(1 + i);
+      VRAM[0][0x1924 + i] = (uint8_t)(13 + i);
+    }
+    VRAM[0][0x1910] = 0x19;
+  }
   for(const IODefault& d : PowerUp) IO[d.offset] = d.val;
   IO[0x02] = 0x7E;
   if(CGB_mode){
@@ -143,23 +116,24 @@ void MemoryBus_init(Cartridge* c, bool CGB){
     IO[0x75] = 0x8F;
     if (!CGB_mode) {
       static const uint8_t kCompatPalette[8] = {0xFF, 0x7F, 0xEF, 0x1B, 0x80, 0x61, 0x00, 0x00}; 
+      static const uint8_t kCompatObj[8] = {0xFF, 0x7F, 0x1F, 0x42, 0xF2, 0x1C, 0x00, 0x00};
       memcpy(BG_pallete, kCompatPalette, 8); 
-      memcpy(OBJECT_pallete, kCompatPalette, 8); 
-      memcpy(OBJECT_pallete + 8, kCompatPalette, 8);
+      memcpy(OBJECT_pallete, kCompatObj, 8);
+      memcpy(OBJECT_pallete + 8, kCompatObj, 8);
       IO[0x6C] = 0x01;
     }
   }
 }
 
-bool MemoryBusCGB_Mode(){ return CGB_mode; }
+bool MemoryBus::cgb_mode(){ return CGB_mode; }
 
-void MemoryBusRequestInterrupt(uint8_t bit){
+void MemoryBus::request_interrupt(uint8_t bit){
   IO[0x0f] |= (uint8_t)(1u << (bit & 0x07));
 }
 
-void MemoryBus_set_ly(uint8_t ly) { IO[0x44] = ly; }
+void MemoryBus::set_ly(uint8_t ly) { IO[0x44] = ly; }
 
-static bool IO_unused(uint16_t a) {
+bool MemoryBus::IO_unused(uint16_t a) {
   if (a == 0xFF03 || (a >= 0xFF08 && a <= 0xFF0E) || a == 0xFF4E)
     return true;
   if (!CGB_mode)
@@ -167,18 +141,18 @@ static bool IO_unused(uint16_t a) {
   return (a >= 0xFF57 && a <= 0xFF67) || (a >= 0xFF6D && a <= 0xFF6F) || a == 0xFF71 || (a >= 0xFF78 && a <= 0xFF7F);
 }
 
-static uint8_t IO_read(uint16_t addr) {
+uint8_t MemoryBus::IO_read(uint16_t addr) {
   if (IO_unused(addr))
     return 0xFF;
   if ((addr >= 0xFF10 && addr <= 0xFF3F) ||
       (hw_CGB && (addr == 0xFF76 || addr == 0xFF77)))
-    return APU_read(addr); // reads and manages the audio
-  if(addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46)return PPU_read(addr);
+    return gb.apu.read(addr); // reads and manages the audio
+  if(addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46)return gb.ppu.read(addr);
   switch(addr){
-  case 0xFF00: return Joypad_read();
+  case 0xFF00: return gb.joypad.read();
   case 0xFF02:
     return (uint8_t)(IO[0x02] | (CGB_mode ? 0x7C : 0x7E));
-  case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return Timer_read(addr);//TIMA/TMA/DIV/TAC live in timer
+  case 0xFF04: case 0xFF05: case 0xFF06: case 0xFF07: return gb.timer.read(addr);//TIMA/TMA/DIV/TAC live in timer
   case 0xFF0F:
     return (uint8_t)(0xE0 | IO[0x0F]);
   case 0xFF50:return 0xFF;
@@ -188,9 +162,9 @@ static uint8_t IO_read(uint16_t addr) {
     switch(addr){ 
     case 0xFF4F: return (uint8_t)(0xFE | VRAM_BANK); 
     case 0xFF68: return (uint8_t)(0x40 | IO[0x68]); 
-    case 0xFF69: return CGB_mode ? BG_pallete[IO[0x68] & 0x3F] : 0xFF; 
+    case 0xFF69: return CGB_mode && !gb.ppu.palettes_blocked() ? BG_pallete[IO[0x68] & 0x3F] : 0xFF;
     case 0xFF6A: return (uint8_t)(0x40 | IO[0x6A]); 
-    case 0xFF6B: return CGB_mode ? OBJECT_pallete[IO[0x6A] & 0x3F] : 0xFF; 
+    case 0xFF6B: return CGB_mode && !gb.ppu.palettes_blocked() ? OBJECT_pallete[IO[0x6A] & 0x3F] : 0xFF;
     case 0xFF6C: return (uint8_t)(0xFE | (IO[0x6C] & 0x01)); 
     case 0xFF75: return (uint8_t)(0x8F | (IO[0x75] & 0x70));
     }
@@ -204,7 +178,8 @@ static uint8_t IO_read(uint16_t addr) {
   case 0xFF4D: return (uint8_t)(0x7E | (IO[0x4D] & 0x81));
   case 0xFF4F: return (uint8_t)(0xFE | VRAM_BANK);
   case 0xFF51: case 0xFF52: case 0xFF53: case 0xFF54: return 0xFF;
-  case 0xFF55: return hdma_IsActive ? (uint8_t)((hdma_remains - 1) & 0x7F) : 0xFF;
+  case 0xFF55:
+    return (uint8_t)(((hdma_IsActive || hdma_copying) ? 0 : 0x80) | ((hdma_remains - 1) & 0x7F));
   case 0xFF68: return (uint8_t)(0x40 | IO[0x68]);
   case 0xFF69: return BG_pallete[IO[0x68] & 0x3F];
   case 0xFF6A: return (uint8_t)(0x40 | IO[0x6A]);
@@ -218,19 +193,22 @@ static uint8_t IO_read(uint16_t addr) {
 /*OAM::Object attribute memory
   A Game Boy has 160 bytes of OAM
  */
-static void OAM_dma(uint8_t high){//DMA::Direct memory access....this stores sprite information
-  DMA_pending = high;
-  DMA_startup = kDmaStartDelay;
+void MemoryBus::OAM_dma(uint8_t high){//DMA::Direct memory access....this stores sprite information
+
+  DMA_restarting = DMA_dest != kDmaIdle && DMA_dest != 0xA0;
+  DMA_clk_acc = 2;
+  DMA_dest = 0xFF;
+  DMA_src = (uint16_t)(high << 8);
 }
 
-static uint8_t ROM_read(uint16_t a) {
+uint8_t MemoryBus::ROM_read(uint16_t a) {
   if (!cart)
     return 0xFF;
   const uint8_t v = cart->read(a);
   return cheatList ? cheatList->patchRom(a, v) : v;
 }
 
-static uint8_t DMA_read(uint16_t a) {
+uint8_t MemoryBus::DMA_read(uint16_t a) {
   switch (a >> 12) {
   case 0x0:
   case 0x1:
@@ -253,34 +231,29 @@ static uint8_t DMA_read(uint16_t a) {
   }
 }
 
-void MemoryBus_DMA_tick(uint8_t clock) {
-  DMA_clk_acc += clock;
-  while (DMA_clk_acc >= 4) {
-    DMA_clk_acc -= 4;
-    if (DMA_running && DMA_pos >= 0xA0)
-      DMA_running = false;
-    if (DMA_startup > 0 && --DMA_startup == 0){
-      uint8_t page = DMA_pending;
-      if (page >= 0xE0)
-        page = (uint8_t)(page - 0x20);
-      DMA_src = (uint16_t)(page << 8);
-      DMA_pos = 0;
-      DMA_running = true;
+void MemoryBus::DMA_tick(uint8_t clock) {
+  if (DMA_dest == kDmaIdle || gb.cpu.is_halted())
+    return;
+  unsigned cycles = DMA_clk_acc + clock;
+  while (cycles >= 4) {
+    cycles -= 4;
+    if (DMA_dest >= 0xA0) {
+      DMA_dest++;
+      break;
     }
-    if (DMA_running) {
-      OAM[DMA_pos] = DMA_read((uint16_t)(DMA_src + DMA_pos));
-      DMA_pos++;
-    }
+    uint16_t from = DMA_src;
+    if (from >= 0xE000)
+      from = (uint16_t)(from & ~0x2000);
+    OAM[DMA_dest++] = (hw_CGB && DMA_src >= 0xE000) ? 0xFF : DMA_read(from);
+    DMA_src++;
   }
+  DMA_clk_acc = (uint8_t)cycles;
 }
 
-//another DMA mechanism
-static void hdma_CopyBlock(){//copies data into VRAM in 16_byte blocks
-  for(int i=0; i< 16; i++){
-    VRAM[VRAM_BANK][(hdma_destination + i) & 0x1FFF] = MemoryBus_read((uint16_t)(hdma_source + i));
-  }
-  hdma_source = (uint16_t)(hdma_source + 16);
-  hdma_destination = (uint16_t)((hdma_destination + 16) & 0x1FF0);
+bool MemoryBus::dma_active() { return DMA_dest != kDmaIdle; }
+int MemoryBus::dma_position() { return DMA_dest == kDmaIdle ? -1 : DMA_dest; }
+bool MemoryBus::DMA_blocks_OAM() {
+  return DMA_dest != kDmaIdle && (DMA_dest != 0 || DMA_restarting);
 }
 
 /*
@@ -289,22 +262,53 @@ static void hdma_CopyBlock(){//copies data into VRAM in 16_byte blocks
   after drawing a scanline, the PPU enters a short period called H-Blank(Horizontal Blank)
 */
 
-void MemoryBus_hdma_hblank(){//transfers data into VRAM
-  if(!hdma_IsActive)return;
-  hdma_CopyBlock();
-  hdma_remains--;
-  if(hdma_remains == 0) hdma_IsActive = false;
+void MemoryBus::hdma_hblank(){
+  if (hdma_IsActive && !gb.cpu.is_halted())
+    hdma_copying = true;
 }
 
-static uint8_t SerialSent = 0;
+bool MemoryBus::hdma_pending() { return hdma_copying; }
 
-uint16_t MemoryBus_SerialClockBit() {
-  if (!serial_active)
-    return 0;
-  return (CGB_mode && (IO[0x02] & 0x02)) ? 0x0008 : 0x0100;
+void MemoryBus::hdma_halt() { hdma_allowOnWake = gb.ppu.statMode() != 0; }
+
+void MemoryBus::hdma_wake() {
+  if (hdma_IsActive && gb.ppu.statMode() == 0 && hdma_allowOnWake)
+    hdma_copying = true;
 }
 
-static void serial_finish() {
+void MemoryBus::hdma_run() {
+  const bool fast = double_speed();
+  const uint8_t step = fast ? 4 : 2;
+  gb.advance(step);
+  while (hdma_copying) {
+    uint8_t byte = 0xFF;
+    if (hdma_source < 0x8000 || (hdma_source >= 0xA000 && hdma_source < 0xE000))
+      byte = read(hdma_source);
+    hdma_source++;
+    gb.advance(step);
+    VRAM[VRAM_BANK][hdma_destination & 0x1FFF] = byte;
+    hdma_destination++;
+    if ((hdma_destination & 0x0F) == 0) {
+      if (--hdma_remains == 0 || hdma_destination == 0) {
+        hdma_copying = false;
+        hdma_IsActive = false;
+      } else if (hdma_IsActive) {
+        hdma_copying = false;
+      }
+    }
+  }
+  if (!fast)
+    gb.advance(2);
+}
+
+
+uint16_t MemoryBus::serial_clock_bit() {
+  return (CGB_mode && (IO[0x02] & 0x02)) ? 0x0004 : 0x0080;
+}
+
+void MemoryBus::set_serial_clock(bool high) { serial_clock = high; }
+
+void MemoryBus::serial_finish() {
   char c = (char)SerialSent;
   serial_log += c;
   if (c == '\n') {
@@ -316,42 +320,46 @@ static void serial_finish() {
   IO[0x01] = 0xFF;
   IO[0x02] = (uint8_t)(IO[0x02] & ~0x80);
   serial_active = false;
-  MemoryBusRequestInterrupt(3);
+  request_interrupt(3);
 }
 
-void MemoryBus_SerialEdge() {
-  if (!serial_active)
+void MemoryBus::serial_edge() {
+  serial_clock = !serial_clock;
+  if (serial_clock || !serial_active)
     return;
   IO[0x01] = (uint8_t)((IO[0x01] << 1) | 1);
   if(++serial_bits >= 8)serial_finish();
 }
 
-static void serial_strt() {
+void MemoryBus::serial_strt() {
   serial_active = true;
   serial_bits = 0;
   SerialSent = IO[0x01];
 }
 
-static void IO_write(uint16_t addr, uint8_t val) {
+void MemoryBus::IO_write(uint16_t addr, uint8_t val) {
   if (addr >= 0xFF10 && addr <= 0xFF3F) {
-    APU_write(addr, val);
+    gb.apu.write(addr, val);
     return;
   }
   if (addr >= 0xFF40 && addr <= 0xFF4B && addr != 0xFF46) {
-    PPU_write(addr, val);
+    gb.ppu.write(addr, val);
     return;
   }
   switch(addr){
     //FF00 is the joypad register
   case 0xFF00://special DMG registers
-    Joypad_write(val);
+    gb.joypad.write(val);
     return;
   case 0xFF02://serial control register
+    serial_bits = 0;
+    if (serial_clock)
+      serial_edge();
     IO[0x02] = val;
     if((val & 0x81) == 0x81) serial_strt();
     return;
   case 0xFF04:case 0xFF05:case 0xFF06: case 0xFF07://divider register
-    Timer_write(addr, val);
+    gb.timer.write(addr, val);
     return;
   case 0xFF0F://interrupt flag register
     IO[0x0F] = (uint8_t)(val & 0x1F);
@@ -373,9 +381,9 @@ static void IO_write(uint16_t addr, uint8_t val) {
     switch(addr){
     case 0xFF4F: VRAM_BANK = val & 0x01; return;
     case 0xFF68: IO[0x68] = (uint8_t)(val & 0xBF); return; 
-    case 0xFF69: { if(!CGB_mode) return; uint8_t i = IO[0x68] & 0x3F; BG_pallete[i] = val; if(IO[0x68] & 0x80) IO[0x68] = (uint8_t)(0x80 | ((i + 1) & 0x3F)); return; }
+    case 0xFF69: { if(!CGB_mode) return; uint8_t i = IO[0x68] & 0x3F; if(!gb.ppu.palettes_blocked()) BG_pallete[i] = val; if(IO[0x68] & 0x80) IO[0x68] = (uint8_t)(0x80 | ((i + 1) & 0x3F)); return; }
     case 0xFF6A: IO[0x6A] = (uint8_t)(val & 0xBF); return; 
-    case 0xFF6B: { if(!CGB_mode) return; uint8_t i = IO[0x6A] & 0x3F; OBJECT_pallete[i] = val; if(IO[0x6A] & 0x80) IO[0x6A] = (uint8_t)(0x80 | ((i + 1) & 0x3F)); return; } 
+    case 0xFF6B: { if(!CGB_mode) return; uint8_t i = IO[0x6A] & 0x3F; if(!gb.ppu.palettes_blocked()) OBJECT_pallete[i] = val; if(IO[0x6A] & 0x80) IO[0x6A] = (uint8_t)(0x80 | ((i + 1) & 0x3F)); return; }
     case 0xFF75: IO[0x75] = (uint8_t)(val & 0x70); return;
     }
   }
@@ -397,26 +405,21 @@ static void IO_write(uint16_t addr, uint8_t val) {
     hdma_source = (uint16_t)((hdma_source & 0xFF00) | (val & 0xF0));
     return;
   case 0xFF53:
-    hdma_destination = (uint16_t)((hdma_destination & 0x00FF) | ((val & 0x1F) << 8));
+    hdma_destination = (uint16_t)((hdma_destination & 0x00FF) | (val << 8));
     return;
   case 0xFF54:
     hdma_destination = (uint16_t)((hdma_destination & 0xFF00) | (val & 0xF0));
     return;
   case 0xFF55:
-    if(hdma_IsActive && !(val & 0x80)){
+    hdma_remains = (uint8_t)((val & 0x7F) + 1);
+    if (!(val & 0x80) && hdma_IsActive) {
       hdma_IsActive = false;
       return;
     }
-    hdma_remains = (uint8_t)((val & 0x7F) + 1);
-    if(val & 0x80){
-      hdma_IsActive = true;
-    }
-    else{
-      while(hdma_remains > 0){
-	hdma_CopyBlock();
-	hdma_remains--;
-      }
-    }
+    hdma_copying = !(val & 0x80);
+    hdma_IsActive = (val & 0x80) != 0;
+    if (hdma_IsActive && gb.ppu.statMode() == 0 && !gb.ppu.atLineStartEdge())
+      hdma_copying = true;
     return;
   case 0xFF68: IO[0x68] = (uint8_t)(val & 0xBF); return;
   case 0xFF69: {
@@ -443,37 +446,37 @@ static void IO_write(uint16_t addr, uint8_t val) {
   IO[addr - 0xFF00] = val;
 }
 
-uint8_t MemoryBus_read(uint16_t address){
+uint8_t MemoryBus::read(uint16_t address){
   if(address < 0x8000) return ROM_read(address);
   switch(address >> 12){
-  case 0x8: case 0x9: return PPU_VRAM_accessible() ? VRAM[VRAM_BANK][address & 0x1FFF] : 0xFF;
+  case 0x8: case 0x9: return gb.ppu.VRAM_accessible() ? VRAM[VRAM_BANK][address & 0x1FFF] : 0xFF;
   case 0xA: case 0xB: return cart? cart->read_ram(address) : 0xFF;
   case 0xC: return WRAM[0][address & 0x0FFF];
   case 0xD: return WRAM[WRAM_BANK][address & 0x0FFF];
   case 0xE: return WRAM[0][address & 0x0FFF];
   }
   if(address < 0xFE00) return WRAM[WRAM_BANK][address & 0x0FFF];
-  if(address < 0xFEA0) return (PPU_OAM_accessible() && !DMA_running) ? OAM[address - 0xFE00] : 0xFF;
+  if(address < 0xFEA0) return (gb.ppu.OAM_accessible() && !DMA_blocks_OAM()) ? OAM[address - 0xFE00] : 0xFF;
   if(address < 0xFF00) return 0xFF;
   if(address < 0xFF80) return IO_read(address);
   if(address < 0xFFFF) return HRAM[address - 0xFF80];
   return IE_REGISTER;
 }
 
-const uint8_t* MemoryBus_VRAM(int bank){ return VRAM[bank & 1]; }
-const uint8_t *MemoryBus_OAM() { return OAM; }
-void MemoryBusOAM_bug(uint8_t kind){PPU_OAM_bug(kind, OAM);};
-const uint8_t* MemoryBus_BG_pallete(){ return BG_pallete; }
-const uint8_t* MemoryBus_OBJECT_pallete(){ return OBJECT_pallete; }
-const std::string& MemoryBus_SerialLog(){ return serial_log; }
+const uint8_t* MemoryBus::vram(int bank){ return VRAM[bank & 1]; }
+const uint8_t * MemoryBus::oam() { return OAM; }
+void MemoryBus::oam_bug(uint8_t kind){gb.ppu.OAM_bug(kind, OAM);};
+const uint8_t* MemoryBus::bg_palette(){ return BG_pallete; }
+const uint8_t* MemoryBus::obj_palette(){ return OBJECT_pallete; }
+const std::string& MemoryBus::serial_text(){ return serial_log; }
 
-void MemoryBus_write(uint16_t addr, uint8_t val){
+void MemoryBus::write(uint16_t addr, uint8_t val){
   if(addr < 0x8000){
     if(cart) cart->write(addr, val);
     return;
   }
   switch(addr >> 12){
-  case 0x8: case 0x9: if(PPU_VRAM_writable())VRAM[VRAM_BANK][addr & 0x1FFF] = val; return;
+  case 0x8: case 0x9: if(gb.ppu.VRAM_writable())VRAM[VRAM_BANK][addr & 0x1FFF] = val; return;
   case 0xA: case 0xB: if(cart) cart->write_ram(addr, val); return;
   case 0xC: WRAM[0][addr & 0x0FFF] = val; return;
   case 0xD: WRAM[WRAM_BANK][addr & 0x0FFF] = val; return;
@@ -484,7 +487,7 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
     return;
   }
   if(addr < 0xFEA0){
-    if(PPU_OAM_writable() && !DMA_running)OAM[addr - 0xFE00] = val;
+    if(gb.ppu.OAM_writable() && !DMA_blocks_OAM())OAM[addr - 0xFE00] = val;
     return;
   }
   if(addr < 0xFF00) return;
@@ -499,9 +502,9 @@ void MemoryBus_write(uint16_t addr, uint8_t val){
   IE_REGISTER = val;
 }
 
-void MemoryBus_set_cheats(const CheatManager *cheats) { cheatList = cheats; }
+void MemoryBus::set_cheats(const CheatManager *cheats) { cheatList = cheats; }
 
-void MemoryBus_apply_ram_cheats() {
+void MemoryBus::apply_ram_cheats() {
   if (!cheatList)
     return;
   for (const CheatCode &c : cheatList->ram_writes()) {
@@ -517,16 +520,18 @@ void MemoryBus_apply_ram_cheats() {
   }
 }
 
-bool MemoryBus_DoubleSpeed() { return CGB_mode && (IO[0x4D] & 0x80) != 0; }
+bool MemoryBus::double_speed() { return CGB_mode && (IO[0x4D] & 0x80) != 0; }
 
-bool MemoryBus_SpeedSwitch() {
+bool MemoryBus::speed_switch() {
   if (!CGB_mode || !(IO[0x4D] & 0x01))
     return false;
-  IO[0x4D] = (uint8_t)((IO[0x4D] ^ 0x80) & 0x80);
+  IO[0x4D] &= 0x80;
   return true;
 }
 
-void MemoryBus_state(StateStream &s) {
+void MemoryBus::toggle_speed() { IO[0x4D] ^= 0x80; }
+
+void MemoryBus::state(StateStream &s) {
   s.io(VRAM);
   s.io(WRAM);
   s.io(OAM);
@@ -537,17 +542,18 @@ void MemoryBus_state(StateStream &s) {
   s.io(OBJECT_pallete);
   s.io(VRAM_BANK, 0, 1);
   s.io(WRAM_BANK, 1, 7);
-  s.io(DMA_running);
-  s.io(DMA_pos, 0, 0xA0);
+  s.io(DMA_dest, 0, 0xFF);
   s.io(DMA_src);
-  s.io(DMA_startup, 0, kDmaStartDelay);
-  s.io(DMA_pending);
   s.io(DMA_clk_acc, 0, 3);
+  s.io(DMA_restarting);
   s.io(serial_active);
+  s.io(serial_clock);
   s.io(serial_bits, 0, 8);
   s.io(SerialSent);
   s.io(hdma_source);
   s.io(hdma_destination);
   s.io(hdma_remains);
   s.io(hdma_IsActive);
+  s.io(hdma_copying);
+  s.io(hdma_allowOnWake);
 }

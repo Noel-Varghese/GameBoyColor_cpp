@@ -1,14 +1,11 @@
 #include "timer.h"
+#include "../CORE/GameBoyColor.h"
 #include "../Memory/MemoryBus.h"
 #include "../APU/APU.h"
 #include "../MODEL/Model.h"
 #include "../STATE/StateStream.h"
 #include <cstdint>
 
-static uint16_t div_counter = 0;
-static uint8_t TIMA = 0; // FF05: timer counter
-static uint8_t TMA = 0;  // FF06: timer modulo
-static uint8_t TAC = 0;  // FF07: timer control
 /*
   Clock select	Increment every	Frequency (Hz)
 DMG,        SGB2,        CGB in
@@ -21,58 +18,69 @@ DMG,        SGB2,        CGB in
 10	16 M-cycles	65536	~67110	131072
 11	64 M-cycles	16384	~16780	32768
  */
-static const uint16_t kTacWriteBias = 8;
-static const uint16_t kSerialPhase = 4;
-static uint8_t reload_CountDown = 0;
-static bool reloadedThisTick = false;
+static const uint16_t kTacWriteBias = 0;
+static const uint16_t kSerialPhase = 0;
 
 static const uint16_t kWatchedBit[4] = {0x0200, 0x0008, 0x0020, 0x0080};
 static bool TimerSignal(uint16_t counter, uint8_t control) {
   return (control & 0x04) && (counter & kWatchedBit[control & 0x03]);
 }
 
-static void incrementTIMA() {
+void Timer::increment_TIMA() {
   TIMA++;
   if (TIMA == 0)
     reload_CountDown = 4;
 }
 
-void Timer_init() {
-  div_counter = ModelGet().div_Counter;
+void Timer::init() {
+  div_counter = gb.model().div_Counter;
+  gb.bus.set_serial_clock((div_counter & 0x100) != 0);
   TIMA = 0;
   TMA = 0;
   TAC = 0;
   reload_CountDown = 0;
   reloadedThisTick = false;
+  divHold = 0;
 }
 
-static inline uint16_t apu_div_bit(){return MemoryBus_DoubleSpeed() ? 0x2000: 0x1000;}
+void Timer::hold_div(uint8_t clocks) { divHold = clocks; }
 
-void TimerTick(uint8_t cycles) {
+void Timer::set_sgb_boot_div(int headerOnes) {
+  div_counter = (uint16_t)(0xDD74 - 4 * headerOnes);
+  gb.bus.set_serial_clock((div_counter & 0x100) != 0);
+}
+
+uint16_t Timer::apu_div_bit(){return gb.bus.double_speed() ? 0x2000: 0x1000;}
+
+void Timer::tick(uint8_t cycles) {
   reloadedThisTick = false;
   const uint16_t apu_bit = apu_div_bit();
-  const uint16_t ser_bit = MemoryBus_SerialClockBit();
+  const uint16_t ser_bit = gb.bus.serial_clock_bit();
   for (uint8_t i = 0; i < cycles; i++) {
     if (reload_CountDown && --reload_CountDown == 0) {
       TIMA = TMA;
-      MemoryBusRequestInterrupt(2);
+      gb.bus.request_interrupt(2);
       reloadedThisTick = true;
+    }
+    if (divHold) {
+      divHold--;
+      continue;
     }
     uint16_t oldCounter = div_counter;
     bool before = TimerSignal(div_counter, TAC);
     div_counter++;
     bool after = TimerSignal(div_counter, TAC);
     if (before && !after)
-      incrementTIMA();
+      increment_TIMA();
     if ((oldCounter & apu_bit) && !(div_counter & apu_bit))
-      APU_div_event();
+      gb.apu.div_event();
     if (ser_bit && (uint16_t)(oldCounter + kSerialPhase) & ser_bit &&
         !((uint16_t)(div_counter + kSerialPhase) & ser_bit))
-      MemoryBus_SerialEdge();
+      gb.bus.serial_edge();
   }
 }
 
-uint8_t Timer_read(uint16_t add) {
+uint8_t Timer::read(uint16_t add) {
   switch (add) {
   case 0xFF04:
     return (uint8_t)(div_counter >> 8);
@@ -85,17 +93,17 @@ uint8_t Timer_read(uint16_t add) {
   }
 }
 
-void Timer_write(uint16_t add, uint8_t val) {
+void Timer::write(uint16_t add, uint8_t val) {
   switch (add) {
   case 0xFF04:
     if (TimerSignal(div_counter, TAC))
-      incrementTIMA();
+      increment_TIMA();
     if (div_counter & apu_div_bit())
-      APU_div_event();
+      gb.apu.div_event();
     {
-      const uint16_t sb = MemoryBus_SerialClockBit();
+      const uint16_t sb = gb.bus.serial_clock_bit();
       if (sb && ((uint16_t)(div_counter + kSerialPhase) & sb))
-        MemoryBus_SerialEdge();
+        gb.bus.serial_edge();
     }
     div_counter = 0;
     break;
@@ -117,17 +125,18 @@ void Timer_write(uint16_t add, uint8_t val) {
     bool After = TimerSignal(dc, newTAC);
     TAC = newTAC;
     if (b4 && !After)
-      incrementTIMA();
+      increment_TIMA();
     break;
   }
   }
 }
 
-void Timer_state(StateStream &s) {
+void Timer::state(StateStream &s) {
   s.io(div_counter);
   s.io(TIMA);
   s.io(TMA);
   s.io(TAC);
   s.io(reload_CountDown, 0, 4);
   s.io(reloadedThisTick);
+  s.io(divHold, 0, 8);
 }

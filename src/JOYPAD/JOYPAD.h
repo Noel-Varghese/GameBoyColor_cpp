@@ -14,11 +14,24 @@ enum JoypadButton : uint8_t {
   JOY_START = 0x80
 };
 
-void Joypad_init();
-void Joypad_set(uint8_t pressed_mask);
-uint8_t Joypad_read();
-void Joypad_write(uint8_t val);
-bool is_any_pressed();
-bool JoypadConsumeWake();
+struct GameBoyColor;
 
-void Joypad_state(StateStream &s);
+class Joypad {
+public:
+  explicit Joypad(GameBoyColor &gb) : gb(gb) {}
+
+  void init();
+  void set(uint8_t pressed_mask);
+  uint8_t read();
+  void write(uint8_t val);
+  bool any_pressed();
+  bool consume_wake();
+  void state(StateStream &s);
+
+private:
+  uint8_t ip_lines();
+  GameBoyColor &gb;
+  uint8_t pressed = 0;
+  uint8_t select_bits = 0x30;
+  bool wake_req = false;
+};

@@ -1,16 +1,8 @@
 #include "SaveState.h"
 #include "CRC32.h"
 #include "StateStream.h"
-#include "../APU/APU.h"
-#include "../CPU/CPU.h"
-#include "../Cartridge/Cartridge.h"
-#include "../HEART/heart.h"
-#include "../JOYPAD/JOYPAD.h"
+#include "../CORE/GameBoyColor.h"
 #include "../Log/logger.h"
-#include "../MODEL/Model.h"
-#include "../Memory/MemoryBus.h"
-#include "../PPU/PPU.h"
-#include "../TIMER/timer.h"
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -24,23 +16,23 @@ namespace {
 constexpr size_t kMaxFileSize = 8u * 1024 * 1024; // the largest real state (MBC6) is about 1.3 MB
 constexpr size_t kCrcSize = 4;
 
-  void machine(StateStream &s, Cartridge &cart) {
+  void machine(StateStream &s, GameBoyColor &gb) {
   s.section("CPU ");
-  CPU_state(s);
+  gb.cpu.state(s);
   s.section("MEM ");
-  MemoryBus_state(s);
+  gb.bus.state(s);
   s.section("TIMR");
-  Timer_state(s);
+  gb.timer.state(s);
   s.section("JOYP");
-  Joypad_state(s);
+  gb.joypad.state(s);
   s.section("PPU ");
-  PPU_state(s);
+  gb.ppu.state(s);
   s.section("APU ");
-  APU_state(s);
+  gb.apu.state(s);
   s.section("CART");
-  cart.state(s);
+  gb.cart.state(s);
   s.section("CORE");
-  core_state(s);
+  gb.state(s);
   }
 
   struct Header {
@@ -67,14 +59,14 @@ constexpr size_t kCrcSize = 4;
     s.raw(&h.title[0], length);
   }
 
-  Header currentHeader(Cartridge &cart, const std::string &romPath) {
+  Header currentHeader(GameBoyColor &gb, const std::string &romPath) {
   Header h;
   h.time = static_cast<int64_t>(std::time(nullptr));
-  h.romCRC = cart.RomCRC();
-  h.romSize = static_cast<uint32_t>(cart.RomSize());
-  h.model = static_cast<uint8_t>(ModelGet().id);
-  h.CGB_Mode = MemoryBusCGB_Mode();
-  h.title = cart.GameTitle();
+  h.romCRC = gb.cart.RomCRC();
+  h.romSize = static_cast<uint32_t>(gb.cart.RomSize());
+  h.model = static_cast<uint8_t>(gb.model().id);
+  h.CGB_Mode = gb.bus.cgb_mode();
+  h.title = gb.cart.GameTitle();
   if (h.title.empty())
     h.title = fs::path(romPath).stem().string().substr(0, 64);
   return h;
@@ -91,7 +83,7 @@ constexpr size_t kCrcSize = 4;
     return p;
   }
 
-  Parsed parse(Cartridge &cart, const std::string &romPath, int slot) {
+  Parsed parse(GameBoyColor &gb, const std::string &romPath, int slot) {
     Parsed p;
     p.info.slot = slot;
     const std::string path = slotPath(romPath, slot);
@@ -144,43 +136,43 @@ constexpr size_t kCrcSize = 4;
       p.info.thumbnail[i] = 0xFF000000u | (static_cast<uint32_t>(rgb[i * 3]) << 16) |
 	(static_cast<uint32_t>(rgb[i * 3 + 1]) << 8) | rgb[i * 3 + 2];
 
-    if (h.romCRC != cart.RomCRC() || h.romSize != cart.RomSize())
+    if (h.romCRC != gb.cart.RomCRC() || h.romSize != gb.cart.RomSize())
       return problem(p, SlotStatus::Incompatible, "Belongs to a different game or ROM version.");
-    if (h.model != static_cast<uint8_t>(ModelGet().id) || h.CGB_Mode != MemoryBusCGB_Mode())
+    if (h.model != static_cast<uint8_t>(gb.model().id) || h.CGB_Mode != gb.bus.cgb_mode())
       return problem(p, SlotStatus::Incompatible, "Saved while running as a different console model.");
     p.info.status = SlotStatus::Ready;
     return p;
   }
 
-  bool keepCurrSave(Cartridge &cart) {
-    if (!cart.has_battery())
+  bool keepCurrSave(GameBoyColor &gb) {
+    if (!gb.cart.has_battery())
       return true;
-    if (!cart.sav_ram())
+    if (!gb.cart.sav_ram())
       return false;
     std::error_code ec;
-    if (!fs::exists(cart.SavePath(), ec))
+    if (!fs::exists(gb.cart.SavePath(), ec))
       return true;
-    fs::copy_file(cart.SavePath(), cart.SavePath() + ".before-load", fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(gb.cart.SavePath(), gb.cart.SavePath() + ".before-load", fs::copy_options::overwrite_existing, ec);
     return !ec;
   }
 
   } // namespace
 
-  std::vector<uint8_t> capture(Cartridge &cart, size_t sizeHint) {
+  std::vector<uint8_t> capture(GameBoyColor &gb, size_t sizeHint) {
     StateStream s;
     s.reserve(sizeHint);
-    machine(s, cart);
+    machine(s, gb);
     return s.take();
   }
 
-  bool restore(Cartridge &cart, const std::vector<uint8_t> &snapshot) {
-    const std::vector<uint8_t> before = capture(cart, snapshot.size());
+  bool restore(GameBoyColor &gb, const std::vector<uint8_t> &snapshot) {
+    const std::vector<uint8_t> before = capture(gb, snapshot.size());
     StateStream in(snapshot);
-    machine(in, cart);
+    machine(in, gb);
     if (in.ok() && in.atEnd())
       return true;
     StateStream undo(before);
-    machine(undo, cart);
+    machine(undo, gb);
     return false;
   }
 
@@ -188,16 +180,16 @@ constexpr size_t kCrcSize = 4;
     return fs::path(romPath).replace_extension(".ss" + std::to_string(slot)).string();
   }
 
-  SlotInfo inspect(Cartridge &cart, const std::string &romPth, int slot) {
-    return parse(cart, romPth, slot).info;
+  SlotInfo inspect(GameBoyColor &gb, const std::string &romPth, int slot) {
+    return parse(gb, romPth, slot).info;
   }
   
-  bool save(Cartridge &cart, const std::string &romPath, int slot, const uint32_t *frame, std::string &error) {
+  bool save(GameBoyColor &gb, const std::string &romPath, int slot, const uint32_t *frame, std::string &error) {
     StateStream s;
     char magic[sizeof(kMagic)];
     std::memcpy(magic, kMagic, sizeof(kMagic));
     s.raw(magic, sizeof(magic));
-    Header h = currentHeader(cart, romPath);
+    Header h = currentHeader(gb, romPath);
     s.io(h.ver);
     headerBody(s, h);
     std::vector<uint8_t> rgb;
@@ -208,7 +200,7 @@ constexpr size_t kCrcSize = 4;
       rgb.push_back(static_cast<uint8_t>(frame[i]));
     }
     s.raw(rgb.data(), rgb.size());
-    std::vector<uint8_t> snapshot = capture(cart);
+    std::vector<uint8_t> snapshot = capture(gb);
     uint32_t length = static_cast<uint32_t>(snapshot.size());
     s.io(length);
     s.raw(snapshot.data(), snapshot.size());
@@ -238,21 +230,21 @@ constexpr size_t kCrcSize = 4;
     return true;
   }
 
-  bool load(Cartridge &cart, const std::string &romPath, int slot, std::string &error) {
-    const Parsed p = parse(cart, romPath, slot);
+  bool load(GameBoyColor &gb, const std::string &romPath, int slot, std::string &error) {
+    const Parsed p = parse(gb, romPath, slot);
     if (p.info.status != SlotStatus::Ready) {
       error = p.info.status == SlotStatus::Empty ? "The slot is empty." : p.info.problem;
       return false;
     }
-    if (!keepCurrSave(cart)) {
+    if (!keepCurrSave(gb)) {
       error = "Could not back up the current in-game save, so nothing was loaded.";
       return false;
     }
-    if (!restore(cart, p.snapshot)) {
+    if (!restore(gb, p.snapshot)) {
       error = "The saved data does not fit this game.";
       return false;
     }
-    APU_Discard();
+    gb.apu.discard();
     Log_INFO("save state loaded: " + slotPath(romPath, slot));
     return true;
   }

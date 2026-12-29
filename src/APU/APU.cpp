@@ -1,4 +1,5 @@
 #include "APU.h"
+#include "../CORE/GameBoyColor.h"
 #include "../Log/logger.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_audio.h>
@@ -11,12 +12,10 @@
 #include <cstring>//for C-string functions(strcpy, strlen) etc
 #include <string>//for std::string
 
-#define APU_DEBUG 1
-#define APU_FORCE_TONE 0
 
 static const uint32_t kCPUClock = 4194304;//the master clock;everything derives the timing from this
-static const uint32_t kSampleRate = 48000;//output buffer rate
-static const int kChunkFrames = 512;
+static const uint32_t kSampleRate = APU::kSampleRate;
+static const int kChunkFrames = APU::kChunkFrames;
 static const int kBytesPerFrame = 2 * (int)sizeof(float);//one stereo float sample = 8 bytes
 static const int kTargetQueueBytes = (int)(kSampleRate / 20) * kBytesPerFrame;// ~50 ms of audio we try to keep waiting in the queue (the cushion)
 static const int kMaxQueuedBytes = kTargetQueueBytes * 4;//caps the audio at 76,800 bytes
@@ -50,121 +49,46 @@ static const uint8_t kPowerUpRegs[0x16] = {//APU register states at power-on
   0x77, 0xF3,
 };
 
-struct SqChannel{
-  bool enabled;
-  bool dac;//to see if channel was triggered and if it is active
-  int32_t timer;
-  uint8_t duty_pos;
-  uint16_t length;
-  uint8_t volume;
-  uint8_t env_timer;//countdown until next envelope step
-};
-
-struct WaveCh{
-  bool enabled;
-  bool dac;
-  int32_t timer;
-  uint8_t pos;
-  uint16_t length;
-  uint8_t volume;
-  uint8_t env_timer;//envelope timer
-};
-
-struct NoiseCh{
-  bool enabled;
-  bool dac;
-  int32_t timer;
-  uint16_t LFSR;//linear feedback shift register
-  /*
-    he most commonly used linear function of single bits is exclusive-or (XOR).
-    Thus, an LFSR is most often a shift register whose input bit is driven by the XOR of some bits of the overall shift register value.
-   */
-  uint16_t length;
-  uint8_t volume;
-  uint8_t env_timer;
-};
 
 static const int kWaveTrigDelay = 6;//dots between a trigger and the wave channel's first sample fetch
 static const int kWaveWindow = 2;//DMG only lets the CPU touch wave RAM within this many dots after the channel fetched a sample
 static const int kWaveCorruptWindow = 2;//retriggering when the channel is within this many dots of its NEXT wave RAM fetch corrupts wave RAM
-static int32_t wave_age = 1000;//dots since the wave channel last fetched a sample (1000 = "a long time ago")
 
-static bool cgb_mode = false;
-static bool power = true;
-static uint8_t regs[0x17];
-static uint8_t wave_RAM[16];
-static uint8_t FrameStep = 0;
-
-static SqChannel sq1, sq2;
-static WaveCh wav;
-static NoiseCh noise;
-
-//all the sweeps: CH1's pitch-bend mechanism
-//channel 1 freq variables
-static bool sweepEnabled = false;//bit 7 of 0xFF10
-static uint8_t sweepTimer = 0;
-static uint16_t sweep_shadow = 0;//helps calculate next freq without modifying the current one
-static bool sweep_negate_used = false;//tracks whether a negative freq sweep calculation has been used
-
-
-static uint8_t digital[4];//stores digital output values
-static float mix_lft = 0.f, mix_rght = 0.f;//left and right speaker
-
-static uint32_t sample_acc = 0;//accumulates CPU/APU timing info for sample generation
-static uint32_t sample_cycles = 0;//tracks the clock samples for audio sampling
-static float sum_lft = 0.f, sum_rght = 0.f;
-static float cap_lft = 0.f, cap_rght = 0.f;//checks capacitor state
-static float charge_factor = 0.f;//capacitor charge and discharge
-
-static SDL_AudioStream *stream = nullptr; // audio output stream
-static float master_gain = 1.0f;
-static uint32_t cur_rate = kSampleRate; // samples per emulated secon right now
-static int speed_percent = 100;
-static uint32_t base_rate() {
+uint32_t APU::base_rate() {
   return kSampleRate * 100u / (uint32_t)speed_percent;
 }
-static int target_queue_bytes(){
+int APU::target_queue_bytes(){
   return speed_percent < 100 ? kTargetQueueBytes * 2 : kTargetQueueBytes;
 }
-static bool aud_playing = false;//false while we r still filling in the cushion 
-static float avg_queued = 0.f;//smoothed queue size , cuz SDL drains the queu in big steps
-static uint32_t underruns = 0, drop = 0;//counters shown in the debug line
-static float out_buffer[kChunkFrames * 2];//temporary storage for audio output
-static int out_count = 0;//keeps track of output samples
 
-#if APU_DEBUG
-static uint32_t dbg_samples = 0;
-static uint32_t dbg_writes = 0;
-#endif
-
-static inline uint8_t R(uint16_t add){//reads the APU register
+uint8_t APU::R(uint16_t add){//reads the APU register
   return regs[add - 0xFF10];
 }
-static inline uint16_t sq1_freq(){
+uint16_t APU::sq1_freq(){
   return (uint16_t)(((R(0xFF14) & 7) << 8 ) | R(0xFF13));
 } 
-static inline uint16_t sq2_freq(){
+uint16_t APU::sq2_freq(){
   return (uint16_t)(((R(0xFF19) & 7) << 8 ) | R(0xFF18));
 }
-static inline uint16_t wave_freq(){ return (uint16_t)(((R(0xFF1E) & 7) << 8) | R(0xFF1D)); }
+uint16_t APU::wave_freq(){ return (uint16_t)(((R(0xFF1E) & 7) << 8) | R(0xFF1D)); }
 
 //Calculates how many GB clock cycles each APU channel waits for b4 advancing
 static int32_t square_period(uint16_t freq){ return (2048 - freq) * 4; }//T = (2048 - f)*4
 static int32_t wave_period(uint16_t freq){ return (2048 - freq) * 2; }//T = (2048 - f)*2
-static int32_t noise_period(){
+int32_t APU::noise_period(){
   uint8_t nr43 = R(0xFF22);//uses NR43 to control the noise generator
   int c = nr43 & 7;
   int32_t base = c ? c * 16 : 8;
   return base << (nr43 >> 4);
 }
 
-static void clock_lfsr(){//noise generation
+void APU::clock_lfsr(){//noise generation
   uint16_t x = (uint16_t)((noise.LFSR ^ (noise.LFSR >> 1)) & 1);
   noise.LFSR = (uint16_t)((noise.LFSR >> 1) | (x << 14));
   if(R(0xFF22) & 0x08) noise.LFSR = (uint16_t)((noise.LFSR & ~0x40) | (x << 6));
 }
 
-static void update_digital(){//generate channel outputs
+void APU::update_digital(){//generate channel outputs
   digital[0] = (sq1.enabled && sq1.dac) ? (uint8_t)(kDuty[R(0xFF11) >> 6][sq1.duty_pos] * sq1.volume):0;
   digital[1] = (sq2.enabled && sq2.dac) ? (uint8_t)(kDuty[R(0xFF16) >> 6][sq2.duty_pos] * sq2.volume):0;
   if(wav.enabled && wav.dac){
@@ -177,7 +101,7 @@ static void update_digital(){//generate channel outputs
   digital[3] = (noise.enabled && noise.dac) ? (uint8_t)((~noise.LFSR & 1) * noise.volume):0;
 }
 
-static void recompute_mix(){
+void APU::recompute_mix(){
   update_digital();//updates the digital values
   if(!power){
     mix_lft = 0.f;
@@ -201,7 +125,7 @@ static void recompute_mix(){
   mix_rght = rght * (float)((vol & 7) + 1)/8.f/4.f;//master volume
 }
 
-static void flush_audio(){
+void APU::flush_audio(){
   if (stream) {
     const int chunk_bytes = out_count * kBytesPerFrame;
     int queue = SDL_GetAudioStreamQueued(stream);
@@ -236,7 +160,7 @@ static void flush_audio(){
   out_count = 0;
 }
 
-static void emit_sample(){
+void APU::emit_sample(){
   //accumulating audio over time
   float left = sum_lft / (float)sample_cycles;
   float right = sum_rght/ (float)sample_cycles;
@@ -270,7 +194,7 @@ static void emit_sample(){
 }
 
 //APU timing engine
-static void run_cycles(uint32_t n){
+void APU::run_cycles(uint32_t n){
   while(n > 0){
     uint32_t step = n;
     uint32_t toSample = (kCPUClock - sample_acc + cur_rate - 1)/ cur_rate;
@@ -324,7 +248,7 @@ static void run_cycles(uint32_t n){
   }
 }
 
-static void LoadPowerUpState(){
+void APU::LoadPowerUpState(){
   memset(regs, 0, sizeof(regs));//initialize sound registers
   memcpy(regs, kPowerUpRegs, sizeof(kPowerUpRegs));//copies data from one memory location to another
   memset(&sq1, 0, sizeof(sq1));//reset
@@ -346,14 +270,44 @@ static void LoadPowerUpState(){
   sweep_negate_used = false;
 }
 
-static bool headless = false;
-void APU_SetHeadless(bool on){ headless = on; }
+void APU::set_headless(bool on){ headless = on; }
 
-void APU_init(bool cgb) {
+bool APU::open_stream() {
+  SDL_AudioSpec spec{};//configure SDL audio
+  spec.format = SDL_AUDIO_F32;//sample
+  spec.channels = 2;
+  spec.freq = (int)kSampleRate;//setting the sample rate
+  stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
+                                     nullptr, nullptr);
+  if (!stream) {
+    Log_WARN(std::string("could not open audio, running without sound") +
+             SDL_GetError());
+    return false;
+  }
+  Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
+  SDL_SetAudioStreamGain(stream, master_gain);
+  return true;
+}
+
+void APU::use_speaker(bool on) {
+  headless = !on;
+  if (!on) {
+    shutdown();
+    return;
+  }
+  if (stream || !open_stream())
+    return;
+  cur_rate = base_rate();
+  out_count = 0;
+  aud_playing = false;
+  avg_queued = (float)kTargetQueueBytes;
+}
+
+void APU::init(bool cgb) {
   cgb_mode = cgb;//checks the hardware model
   memset(wave_RAM, 0, sizeof(wave_RAM));
   LoadPowerUpState(); // initializes the sound hardware
-  if(!(ModelGet().NR52 & 0x01))sq1.enabled = false;
+  if(!(gb.model().NR52 & 0x01))sq1.enabled = false;
   charge_factor = (float)std::pow(cgb ? 0.998943 : 0.999958,
                                   (double)kCPUClock / (double)kSampleRate);
   //reset audio timing
@@ -374,44 +328,33 @@ void APU_init(bool cgb) {
     stream = nullptr;
     return;
   }
-  SDL_AudioSpec spec{};//configure SDL audio
-  spec.format = SDL_AUDIO_F32;//sample
-  spec.channels = 2;
-  spec.freq = (int)kSampleRate;//setting the sample rate
-  stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec,
-                                     nullptr, nullptr);
-  if (!stream) {
-    Log_WARN(std::string("could not open audio, running without sound") +
-             SDL_GetError());
+  if (!open_stream())
     return;
-  }
-  Log_INFO(std::string("audio stream opened: 48000 Hz stereo float"));
-  SDL_SetAudioStreamGain(stream, master_gain);
 #if APU_DEBUG
   fprintf(stderr, "[APU] init: cgb=%d stream=%s\n", (int)cgb, stream ? "OK" : "NULL");
 #endif
 #if APU_FORCE_TONE
-  APU_write(0xFF26, 0x80);//power on
-  APU_write(0xFF24, 0x77);//max vol on both sides
-  APU_write(0xFF25, 0xFF);//all channels to both sides
-  APU_write(0xFF11, 0x80);//50% duty
-  APU_write(0xFF12, 0xF0);//volume 15, DAC on
-  APU_write(0xFF13, 0x00);//frequency low
-  APU_write(0xFF14, 0x87);//trigger, freq high
+  write(0xFF26, 0x80);//power on
+  write(0xFF24, 0x77);//max vol on both sides
+  write(0xFF25, 0xFF);//all channels to both sides
+  write(0xFF11, 0x80);//50% duty
+  write(0xFF12, 0xF0);//volume 15, DAC on
+  write(0xFF13, 0x00);//frequency low
+  write(0xFF14, 0x87);//trigger, freq high
 #endif
   Log_INFO("audio stream opened: 48000 Hz stereo float");
 }
 
-void APU_ShutDown() {//closes the audio stream
+void APU::shutdown() {//closes the audio stream
   if (stream) {
     SDL_DestroyAudioStream(stream);
     stream = nullptr;
   }
 }
 
-void APU_TICK(uint8_t cycles) { run_cycles(cycles); }
+void APU::tick(uint8_t cycles) { run_cycles(cycles); }
 
-static void clock_length() {//once the clock length reaches 0, the channel stops
+void APU::clock_length() {//once the clock length reaches 0, the channel stops
   if ((R(0xFF14) & 0x40) && sq1.length > 0 && --sq1.length == 0) {
     sq1.enabled = false;
   }
@@ -442,7 +385,7 @@ static void en_step(uint8_t nrx2, uint8_t &volume, uint8_t &timer) {//volume con
   }
 }
 
-static uint16_t sweep_calc() {
+uint16_t APU::sweep_calc() {
   uint8_t nr10 = R(0xFF10);//nr10 is the sweep register
   uint16_t delta = (uint16_t)(sweep_shadow >> (nr10 & 7));//calculating the frequency change
   uint16_t res;
@@ -458,7 +401,7 @@ static uint16_t sweep_calc() {
 }
 
 
-static void sweep_step() {
+void APU::sweep_step() {
   if (sweepTimer > 0 && --sweepTimer == 0) {
     uint8_t p = (R(0xFF10) >> 4) & 7;
     sweepTimer = p ? p : 8;
@@ -474,7 +417,7 @@ static void sweep_step() {
   }
 }
 
-void APU_div_event() {
+void APU::div_event() {
   if (!power)
     return;
   if ((FrameStep & 1) == 0)
@@ -499,9 +442,9 @@ void APU_div_event() {
   recompute_mix();
 }
 
-static inline bool WaveRamAccessible(){ return cgb_mode || wave_age < kWaveWindow; }
+bool APU::WaveRamAccessible(){ return cgb_mode || wave_age < kWaveWindow; }
 
-uint8_t APU_read(uint16_t address) {
+uint8_t APU::read(uint16_t address) {
   if (address >= 0xFF30 && address <= 0xFF3F) {
     uint8_t idx = (uint8_t)(address - 0xFF30);
     if (wav.enabled){
@@ -532,7 +475,7 @@ uint8_t APU_read(uint16_t address) {
   return (uint8_t)(regs[address - 0xFF10] | kReadMask[address - 0xFF10]);
 }
 
-static bool nrx4_write(uint8_t value, bool LengthWasEnabled, uint16_t &length,
+bool APU::nrx4_write(uint8_t value, bool LengthWasEnabled, uint16_t &length,
                        uint16_t max_length, bool& enabled) {
   bool lengthNow = (value & 0x40) != 0;
   bool nextStepSkipsLength = (FrameStep & 1) != 0;
@@ -549,7 +492,7 @@ static bool nrx4_write(uint8_t value, bool LengthWasEnabled, uint16_t &length,
   return trig;
 }
 
-static void powerOFF() {
+void APU::powerOFF() {
   memset(regs, 0, sizeof(regs));
   sq1.enabled = sq2.enabled = wav.enabled = noise.enabled = false;
   sq1.dac = sq2.dac = wav.dac = noise.dac = false;
@@ -559,7 +502,7 @@ static void powerOFF() {
   power = false;
 }
 
-static void powerON() {
+void APU::powerON() {
   power = true;
   FrameStep = 0;
   sq1.duty_pos = 0;
@@ -567,7 +510,7 @@ static void powerON() {
   wav.pos = 0;
 }
 
-void APU_write(uint16_t add, uint8_t value) {
+void APU::write(uint16_t add, uint8_t value) {
 #if APU_DEBUG
   dbg_writes++;
   if (dbg_writes <= 20) {
@@ -758,28 +701,28 @@ void APU_write(uint16_t add, uint8_t value) {
   recompute_mix();
 }
 
-void APU_SetVolume(float v) {
+void APU::set_volume(float v) {
   master_gain = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
   if (stream) SDL_SetAudioStreamGain(stream, master_gain);
 }
 
 
-void APU_Rebuffer() {
+void APU::rebuffer() {
   if (!stream) return;
   SDL_PauseAudioStreamDevice(stream);
   aud_playing = false;   
 }
 
 
-void APU_SetSpeed(int percent) {
+void APU::set_speed(int percent) {
   if (percent <= 0 || percent == speed_percent)
     return;
   speed_percent = percent;
   cur_rate = base_rate();
-  APU_Discard();
+  discard();
 }
 
-void APU_Discard() {
+void APU::discard() {
   out_count = 0;
   if (!stream)
     return;
@@ -788,7 +731,7 @@ void APU_Discard() {
   aud_playing = false;
 }
 
-void APU_state(StateStream &s) {
+void APU::state(StateStream &s) {
   s.io(power);
   s.io(regs);
   s.io(wave_RAM);

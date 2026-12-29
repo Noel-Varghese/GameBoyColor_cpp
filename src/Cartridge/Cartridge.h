@@ -60,6 +60,8 @@ class Cartridge{
   bool RamEnabled = false;
   bool DirtyRam = false;
   std::string save_path; //<rom name>.sav
+  std::string claimed_save;
+  bool claimSave(const std::string &path, bool wanted);
   uint32_t rom_crc = 0;
   
   MBC3RTC rtc;
@@ -124,7 +126,7 @@ public:
   void write_ram(uint16_t address, uint8_t value);
   void cheat_ram(uint32_t bank, uint16_t add, uint8_t val);
   void print_info();
-  bool load(const char *path);
+  bool load(const char *path, const std::string &save_override = "");
   void DisableSaves(bool on){ SavesDisabled = on;}
   bool is_loaded() const { return loaded; }
   bool has_battery() const{return loaded && info.has_battery;}

@@ -1,4 +1,7 @@
 #include "../Log/logger.h"
+#include <filesystem>
+#include <mutex>
+#include <set>
 #include "Cartridge.h"
 #include "../STATE/CRC32.h"
 #include "../STATE/StateStream.h"
@@ -96,7 +99,7 @@ static const uint8_t kNintendoLogo[48] = { //Nintendo logo
   0xBB,0xBB,0x67,0x63,0x6E,0x0E,0xEC,0xCC,0xDD,0xDC,0x99,0x9F,0xBB,0xB9,0x33,0x3E
 };
 
-bool Cartridge::load(const char* path){
+bool Cartridge::load(const char* path, const std::string &save_override){
   std::ifstream file(path, std::ios::binary | std::ios::ate);
   if (!file) {
     Log_ERROR("COULD NOT OPEN THE FILE");
@@ -119,9 +122,32 @@ bool Cartridge::load(const char* path){
   if (dot != std::string::npos && (slash == std::string::npos || dot > slash))
     sav.resize(dot);
   sav += ".sav";
+  if (!save_override.empty())
+    sav = save_override;
   if (!load_img(std::move(data), sav))
     return false;
   Log_INFO("ROM loaded: " + std::string(path) + " ( " + std::to_string((long long)size) + " bytes )");
+  return true;
+}
+
+bool Cartridge::claimSave(const std::string &path, bool wanted) {
+  static std::mutex lock;
+  static auto *inUse = new std::set<std::string>;
+  std::string key;
+  if (wanted && !path.empty()) {
+    std::error_code ec;
+    key = std::filesystem::weakly_canonical(path, ec).string();
+    if (ec || key.empty())
+      key = path;
+  }
+  std::lock_guard<std::mutex> guard(lock);
+  if (key != claimed_save && !key.empty() && inUse->count(key))
+    return false;
+  if (!claimed_save.empty())
+    inUse->erase(claimed_save);
+  if (!key.empty())
+    inUse->insert(key);
+  claimed_save = key;
   return true;
 }
 
@@ -217,6 +243,10 @@ bool Cartridge::load_img(std::vector<uint8_t> &&data,
                 "loading the new one");
       return false;
     }
+  }
+  if (!claimSave(sav_file, NewInfo.has_battery && !SavesDisabled)) {
+    Log_ERROR("this save file is already used by another console: " + sav_file);
+    return false;
   }
   rom.swap(data);
   rom_crc = crc32_of(rom.data(), rom.size());
@@ -646,4 +676,5 @@ Cartridge::~Cartridge() {
     if (!sav_ram())
       std::fprintf(stderr, "could not write the save file %s\n", save_path.c_str()); 
   }
+  claimSave("", false);
 }

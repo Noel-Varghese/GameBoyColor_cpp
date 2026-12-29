@@ -10,7 +10,6 @@
 #include <SDL3/SDL_keycode.h>
 #include <algorithm>
 #include <cstdio>   
-#include "../APU/APU.h"
 #include <cctype>
 #include <filesystem>
 #include <functional>
@@ -18,6 +17,7 @@
 #include <vector>
 
 static SDL_Window* ui_window = nullptr;
+static const char *launcher_banner = nullptr;
 
 static ImVec4 accent_color = ImVec4(1.0f, 0.82f, 0.15f, 1.0f);
 
@@ -215,6 +215,12 @@ static void DrawLauncherUI() {
   ImGui::Indent(16);
   ImGui::Text("GBC");
   ImGui::TextDisabled("Game Boy Color Emulator");
+  if (launcher_banner) {
+    ImGui::Dummy(ImVec2(0, 6));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 196);
+    ImGui::TextColored(accent_color, "%s", launcher_banner);
+    ImGui::PopTextWrapPos();
+  }
   ImGui::Dummy(ImVec2(0, 10));
   
   const float bw = ImGui::GetContentRegionAvail().x - 16;   // button width
@@ -285,7 +291,6 @@ void UI_init(SDL_Window* window) {
   Setting_load();           
   rom_dir = g_ui.rom_dir;
   ApplyTheme();
-  APU_SetVolume(g_ui.volume / 100.0f);
   ImGui_ImplSDL3_InitForOpenGL(window, SDL_GL_GetCurrentContext());
   ImGui_ImplOpenGL3_Init("#version 330 core");
 }
@@ -298,7 +303,8 @@ void UI_ShutDown() {
   }
 }
 
-std::string UIRunLauncher(bool canResume) {
+std::string UIRunLauncher(bool canResume, const char *banner) {
+  launcher_banner = banner;
   scanRoms();
   while (true) {
     SDL_Event e;

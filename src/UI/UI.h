@@ -9,7 +9,7 @@ constexpr int UI_LAUNCHER_H = 768;
 
 void UI_init(SDL_Window* win);
 void UI_ShutDown();
-std::string UIRunLauncher(bool canResume = false);
+std::string UIRunLauncher(bool canResume = false, const char *banner = nullptr);
 void UI_LauncherSize(int *w, int *h);
 ImU32 UI_Accent(float alpha);
 void UI_DrawGlow(ImDrawList *dl, ImVec2 a, ImVec2 b, float rounding);

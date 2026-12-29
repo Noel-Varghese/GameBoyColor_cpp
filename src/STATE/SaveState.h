@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-class Cartridge;
+struct GameBoyColor;
 
 /*
   Save state slots.
@@ -20,10 +20,10 @@ namespace savestate {
   
 constexpr int kSlotCount = 10;
 constexpr int kThumbW = 160, kThumbH = 144;
-constexpr uint32_t kFormatVersion = 1;
+constexpr uint32_t kFormatVersion = 2;
 
-std::vector<uint8_t> capture(Cartridge &cart, size_t sizeHint = 0);
-bool restore(Cartridge &cart, const std::vector<uint8_t> &snapshot);
+std::vector<uint8_t> capture(GameBoyColor &gb, size_t sizeHint = 0);
+bool restore(GameBoyColor &gb, const std::vector<uint8_t> &snapshot);
 enum class SlotStatus { Empty, Ready, Incompatible, Damaged };
 
 struct SlotInfo {
@@ -36,9 +36,9 @@ struct SlotInfo {
 };
 
  std::string slotPath(const std::string &romPath, int slot); 
-SlotInfo inspect(Cartridge &cart, const std::string &romPath, int slot);
-bool save(Cartridge &cart, const std::string &romPath, int slot, const uint32_t *frame, std::string &error);
-bool load(Cartridge &cart, const std::string &romPath, int slot, std::string &error);
+SlotInfo inspect(GameBoyColor &gb, const std::string &romPath, int slot);
+bool save(GameBoyColor &gb, const std::string &romPath, int slot, const uint32_t *frame, std::string &error);
+bool load(GameBoyColor &gb, const std::string &romPath, int slot, std::string &error);
 bool erase(const std::string &romPath, int slot, std::string &error);
 
  } // namespace savestate

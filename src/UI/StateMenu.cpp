@@ -1,7 +1,7 @@
 #include "StateMenu.h"
 #include "AppState.h"
 #include "UI.h"
-#include "../Cartridge/Cartridge.h"
+#include "../CORE/GameBoyColor.h"
 #include "../Video/Video.h"
 #include "../STATE/SaveState.h"
 #include "imgui.h"
@@ -41,11 +41,11 @@ void freeCards() {
   cards.clear();
 }
 
-void readCards(Cartridge &cart, const std::string &rom) {
+void readCards(GameBoyColor &gb, const std::string &rom) {
   freeCards();
   for (int slot = 1; slot <= savestate::kSlotCount; slot++) {
     Card c;
-    c.info = savestate::inspect(cart, rom, slot);
+    c.info = savestate::inspect(gb, rom, slot);
     if (!c.info.thumbnail.empty()) {
       c.preview = Video_createImage(c.info.thumbnail.data(), savestate::kThumbW,
                                     savestate::kThumbH);
@@ -186,10 +186,10 @@ void modeButton(const char *label, StateMenuMode which, float width) {
 }
 
 
-void drawHeader(Cartridge &cart, const std::string &rom) {
+void drawHeader(GameBoyColor &gb, const std::string &rom) {
   const float width = ImGui::GetContentRegionAvail().x;
   const ImVec2 start = ImGui::GetCursorPos();
-  std::string title = cart.GameTitle();
+  std::string title = gb.cart.GameTitle();
   if (title.empty())
     title = std::filesystem::path(rom).stem().string();
 
@@ -294,7 +294,7 @@ bool StateMenu_isOpen() { return open_ && !closing; }
 
 void StateMenu_refresh() { stale = true; }
 
-StateRequest StateMenu_draw(Cartridge &cart, const std::string &rom) {
+StateRequest StateMenu_draw(GameBoyColor &gb, const std::string &rom) {
   StateRequest request;
   if (!open_) {
     if (!cards.empty())
@@ -317,8 +317,8 @@ StateRequest StateMenu_draw(Cartridge &cart, const std::string &rom) {
       ImGui::CloseCurrentPopup();
     } else {
       if (stale)
-        readCards(cart, rom);
-      drawHeader(cart, rom);
+        readCards(gb, rom);
+      drawHeader(gb, rom);
       drawGrid(request);
       const bool confirming = confirm.kind != StateRequest::None;
       drawConfirm(request);

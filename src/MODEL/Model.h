@@ -17,7 +17,6 @@ struct ModelProfile {
   uint8_t NR52;
 };
 
-const ModelProfile &ModelGet();
-void ModelSet(HwModel m);
+const ModelProfile &ModelFind(HwModel m);
 bool ModelParse(const std::string &name, HwModel &out);
 const char *ModelNames();

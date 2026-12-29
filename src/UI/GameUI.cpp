@@ -2,8 +2,7 @@
 #include "AppState.h"
 #include "UI.h"
 #include "../HEART/speed.h"
-#include "../APU/APU.h"
-#include "../Cartridge/Cartridge.h"
+#include "../CORE/GameBoyColor.h"
 #include "CheatWin.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
@@ -54,6 +53,56 @@ static void drawOverlays(int speedPercent, bool menuShown) {
 
 static CheatWindow cheats_window;
 
+static SDL_FRect linkedCell(SDL_Window *win, float top, int i, int n) {
+  int ow = 0, oh = 0;
+  SDL_GetWindowSizeInPixels(win, &ow, &oh);
+  const float w = ow / 2.0f, h = (oh - top) / (n > 2 ? 2.0f : 1.0f);
+  return {(i % 2) * w, top + (i / 2) * h, w, h};
+}
+
+static SDL_FRect linkedPicture(const SDL_FRect &cell, float px) {
+  const float pad = UI_LINK_PAD * px, label = UI_LINK_LABEL_H * px;
+  const SDL_FRect a = {cell.x + pad, cell.y + label, cell.w - 2 * pad, cell.h - label - pad};
+  if (g_ui.scale == 2)
+    return a;
+  float k = std::min(a.w / W, a.h / H);
+  if (g_ui.scale == 0)
+    k = std::max(1.0f, std::floor(k));
+  return {std::floor(a.x + (a.w - W * k) / 2), std::floor(a.y + (a.h - H * k) / 2), W * k, H * k};
+}
+
+static void linkedOverlay(SDL_Window *win, float top, const GameUIScreens &screens, GameUIResult &out) {
+  const float px = ImGui::GetIO().DisplayFramebufferScale.x;
+  const int n = (int)screens.list.size();
+  ImDrawList *dl = ImGui::GetBackgroundDrawList();
+  const ImVec2 mouse = ImGui::GetIO().MousePos;
+  const bool clicked = ImGui::IsMouseClicked(0) && !ImGui::GetIO().WantCaptureMouse;
+  for (int i = 0; i < n; i++) {
+    const SDL_FRect cell = linkedCell(win, top * px, i, n);
+    const SDL_FRect pic = linkedPicture(cell, px);
+    const ImVec2 a(pic.x / px, pic.y / px), b((pic.x + pic.w) / px, (pic.y + pic.h) / px);
+    const bool on = i == screens.active;
+    const ImU32 color = on ? UI_Accent(1.0f) : IM_COL32(90, 90, 96, 255);
+    dl->AddRect(ImVec2(a.x - 3, a.y - 3), ImVec2(b.x + 3, b.y + 3), color, 0.0f, 0, on ? 3.0f : 1.0f);
+    dl->PushClipRect(ImVec2(a.x, a.y - UI_LINK_LABEL_H), ImVec2(b.x, a.y - 4), true);
+    dl->AddText(ImVec2(a.x, a.y - UI_LINK_LABEL_H + 2), on ? color : IM_COL32(170, 170, 175, 255),
+                screens.list[(size_t)i].label.c_str());
+    dl->PopClipRect();
+    if (clicked && mouse.x * px >= cell.x && mouse.x * px < cell.x + cell.w &&
+        mouse.y * px >= cell.y && mouse.y * px < cell.y + cell.h)
+      out.link_select = i;
+  }
+}
+
+static void drawLinked(SDL_Window *win, float top, const GameUIScreens &screens) {
+  const float px = ImGui::GetIO().DisplayFramebufferScale.x;
+  const int n = (int)screens.list.size();
+  for (int i = 0; i < n; i++) {
+    const SDL_FRect r = linkedPicture(linkedCell(win, top * px, i, n), px);
+    Video_drawGame(screens.list[(size_t)i].pixels, r.x, r.y, r.w, r.h, g_ui.shader, g_ui.bright);
+  }
+}
+
 static void drawGame(SDL_Window* win, const uint32_t* pixels, int top) {
   int ow = 0, oh = 0;
   SDL_GetWindowSizeInPixels(win, &ow, &oh);
@@ -100,7 +149,9 @@ static bool importSave(Cartridge& cart, const std::string& from) {
   return true;
 }
 
-static void menuBar(SDL_Window* win, Cartridge& cart, int speedPercent, GameUIResult& out) {
+static void menuBar(SDL_Window* win, GameBoyColor& gb, int speedPercent, const GameUIScreens &screens,
+                    GameUIResult& out) {
+  Cartridge& cart = gb.cart;
   if (!ImGui::BeginMainMenuBar()) return;
   if (ImGui::BeginMenu("File")) {
     if (ImGui::MenuItem("Open ROM...")) Dialog_open(Pick::Rom, win, g_ui.rom_dir);
@@ -115,6 +166,16 @@ static void menuBar(SDL_Window* win, Cartridge& cart, int speedPercent, GameUIRe
   if (ImGui::BeginMenu("Tools")) {
     if (ImGui::MenuItem("Save state...")) StateMenu_open(StateMenuMode::Save);
     if (ImGui::MenuItem("Load state...")) StateMenu_open(StateMenuMode::Load);
+    ImGui::Separator();
+    if (screens.list.empty()) {
+      if (ImGui::MenuItem("Linked state...")) out.link_add = true;
+    } else if (ImGui::BeginMenu("Linked state")) {
+      const bool room = (int)screens.list.size() < screens.max;
+      if (ImGui::MenuItem("Add another game...", nullptr, false, room)) out.link_add = true;
+      if (ImGui::MenuItem("Next player", "Tab")) out.link_next = true;
+      if (ImGui::MenuItem("Close linked state")) out.link_close = true;
+      ImGui::EndMenu();
+    }
     ImGui::Separator();
     if (ImGui::BeginMenu("Emulation Speed")) {
       for (const speed::Option &o : speed::kOptions) {
@@ -141,7 +202,7 @@ static void menuBar(SDL_Window* win, Cartridge& cart, int speedPercent, GameUIRe
     if (ImGui::SliderInt("Brightness", &bright_pct, 50, 150, "%d%%")) g_ui.bright = bright_pct / 100.0f;   
     if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();  
     ImGui::SetNextItemWidth(170);  
-    if (ImGui::SliderInt("Volume", &g_ui.volume, 0, 100, "%d%%")) APU_SetVolume(g_ui.volume / 100.0f);  
+    if (ImGui::SliderInt("Volume", &g_ui.volume, 0, 100, "%d%%")) gb.apu.set_volume(g_ui.volume / 100.0f);
     if (ImGui::IsItemDeactivatedAfterEdit()) Setting_save();
     if (ImGui::BeginMenu("Shaders")) {
       for (int i = 0; i < SHADER_COUNT; i++)
@@ -161,13 +222,18 @@ static void menuBar(SDL_Window* win, Cartridge& cart, int speedPercent, GameUIRe
   ImGui::EndMainMenuBar();
 }
 
-GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, Cartridge &cart,
-                          CheatManager &cheats, const std::string &rom, int speedPercent) {
+GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, GameBoyColor &gb,
+                          const std::string &rom, int speedPercent, const GameUIScreens &screens) {
+  Cartridge &cart = gb.cart;
+  CheatManager &cheats = gb.cheats;
   GameUIResult out;
   SDL_Event e;
   while (SDL_PollEvent(&e)) {
     ImGui_ImplSDL3_ProcessEvent(&e);
     UI_HandleHotkeys(e, win);
+    if (!screens.list.empty() && e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.key == SDLK_TAB &&
+        !(e.key.mod & SDL_KMOD_ALT) && !ImGui::GetIO().WantTextInput && !StateMenu_isOpen())
+      out.link_next = true;
     if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) out.quit = true;
   }
   std::string path;
@@ -199,21 +265,25 @@ GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, Cartridge &ca
       !fs || (mouse_y >= 0 && mouse_y < 40) ||
       ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId |
                                       ImGuiPopupFlags_AnyPopupLevel);
-  if (showMenu) menuBar(win, cart, speedPercent, out);
-  out.state = StateMenu_draw(cart, rom);
+  if (showMenu) menuBar(win, gb, speedPercent, screens, out);
+  if (!screens.list.empty()) linkedOverlay(win, (float)top, screens, out);
+  out.state = StateMenu_draw(gb, gb.state_path());
   drawOverlays(speedPercent, showMenu);
   cheats_window.draw(cheats, std::filesystem::path(rom).stem().string()); 
   out.typing = ImGui::GetIO().WantTextInput || cheats_window.HasFocus();
   ImGui::Render();
 
   Video_clear(0.0f, 0.0f, 0.0f);
-  drawGame(win, pixels, top);
+  if (screens.list.empty()) drawGame(win, pixels, top);
+  else drawLinked(win, (float)top, screens);
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
   SDL_GL_SwapWindow(win);
   return out;
 }
 
 bool GameUI_paused() { return StateMenu_isOpen(); }
+
+void GameUI_message(const std::string &text, bool error) { showToast(text, error); }
 
 void GameUI_stateResult(const StateRequest &request, bool ok, const std::string &message) {
   showToast(message, !ok);
