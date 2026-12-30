@@ -415,7 +415,7 @@ uint16_t MemoryBus::serial_clock_bit() {
 
 void MemoryBus::set_serial_clock(bool high) { serial_clock = high; }
 
-void MemoryBus::serial_finish() {
+void MemoryBus::serial_finish(uint8_t in) {
   char c = (char)SerialSent;
   serial_log += c;
   if (c == '\n') {
@@ -424,7 +424,7 @@ void MemoryBus::serial_finish() {
   } else {
     serial_line += c;
   }
-  IO[0x01] = 0xFF;
+  IO[0x01] = in;
   IO[0x02] = (uint8_t)(IO[0x02] & ~0x80);
   serial_active = false;
   request_interrupt(3);
@@ -434,14 +434,41 @@ void MemoryBus::serial_edge() {
   serial_clock = !serial_clock;
   if (serial_clock || !serial_active)
     return;
-  IO[0x01] = (uint8_t)((IO[0x01] << 1) | 1);
-  if(++serial_bits >= 8)serial_finish();
+  if (serial_bits < 8) {
+    IO[0x01] = (uint8_t)((IO[0x01] << 1) | 1);
+    if (++serial_bits < 8)
+      return;
+  }
+  if (peer)
+    link_resume();
+  else
+    serial_finish(IO[0x01]);
+}
+
+bool MemoryBus::link_resume() {
+  uint8_t in = IO[0x01];
+  if (!peer->receive(in))
+    return false;
+  serial_finish(in);
+  return true;
+}
+
+uint8_t MemoryBus::link_clocked(uint8_t in) {
+  if (!link_listening())
+    return 0xFF;
+  const uint8_t out = IO[0x01];
+  IO[0x01] = in;
+  IO[0x02] = (uint8_t)(IO[0x02] & ~0x80);
+  request_interrupt(3);
+  return out;
 }
 
 void MemoryBus::serial_strt() {
   serial_active = true;
   serial_bits = 0;
   SerialSent = IO[0x01];
+  if (peer)
+    peer->send(SerialSent);
 }
 
 void MemoryBus::IO_write(uint16_t addr, uint8_t val) {
@@ -464,6 +491,7 @@ void MemoryBus::IO_write(uint16_t addr, uint8_t val) {
       serial_edge();
     IO[0x02] = val;
     if((val & 0x81) == 0x81) serial_strt();
+    else serial_active = false;
     return;
   case 0xFF04:case 0xFF05:case 0xFF06: case 0xFF07://divider register
     gb.timer.write(addr, val);

@@ -13,6 +13,8 @@ class TCmdLineParser{
   bool m_ModelSet;
   HwModel m_Model;
   std::string m_Screenshot;
+  bool m_Host = false;
+  std::string m_Join;
   bool m_TestMode;
   int m_MaxSeconds;
 
@@ -33,6 +35,8 @@ class TCmdLineParser{
   bool isTestMode() const;
   std::string getSS() const;
   int getMaxSeconds() const;
+  bool isHost() const { return m_Host; }
+  const std::string &getJoin() const { return m_Join; }
 };
 
 #endif

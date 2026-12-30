@@ -2,6 +2,7 @@
 #include "../CORE/GameBoyColor.h"
 #include "../UI/AppState.h"
 #include "../LINK/LinkedState.h"
+#include "../LINK/NetLink.h"
 #include "../SAVES/SaveStore.h"
 #include "../UI/SavesTab.h"
 #include "../UI/DataDir.h"
@@ -42,6 +43,7 @@ hece giving us 16742706
 //---->hence gameBoy runs at 59.73 fps
 
 static std::unique_ptr<SaveStore> saves;
+static NetLink net;
 static GameBoyColor gb;
 static LinkedState linked(gb);
 static SDL_Window* window = nullptr;
@@ -169,6 +171,15 @@ int coreInit(int argc, char** argv){
     coreShutdown();
     return CORE_FAIL;
   }
+  if (!test_mode) {
+    gb.bus.plug(&net);
+    if (parser.isHost())
+      net.host();
+    else if (!parser.getJoin().empty())
+      net.join(parser.getJoin());
+    if (!net.problem().empty())
+      Log_ERROR(net.problem());
+  }
   return CORE_OK;
 }
 
@@ -232,13 +243,14 @@ void coreRun() {
       exit_code = 2;
       break;
     }
-    if (gb.frame_done())
+    if (gb.frame_done() || gb.bus.link_waiting())
       coreOnFrame();
   }
 }
 
 void coreShutdown() {
   linked.close();
+  net.close();
   GameUI_shutdown();
   UI_ShutDown();
   Video_shutdown();
@@ -342,8 +354,15 @@ void coreOnFrame() {
   while (true) {
     const auto frame_t0 = std::chrono::steady_clock::now();  
     // Draws the game and menus, and returns what the user asked for.
+    if (!linked.linked())
+      gb.bus.plug(&net);
+    net.update();
+    const std::string news = net.take_event();
+    if (!news.empty())
+      GameUI_message(news, net.state() == NetLink::State::Off);
     GameUIScreens screens;
     screens.max = LinkedState::kMaxSeats;
+    screens.net = &net;
     if (linked.linked()) {
       for (int i = 0; i < linked.count(); i++) screens.list.push_back({linked.picture(i), linked.label(i)});
       screens.active = linked.active_index();
@@ -365,6 +384,10 @@ void coreOnFrame() {
 
     std::string next = ui.load;
     bool adding = ui.link_add;
+    if (adding && net.state() != NetLink::State::Off) {
+      GameUI_message("Disconnect from your friend first", true);
+      adding = false;
+    }
     if (ui.library || ui.settings || adding) {
       if (coreWindowIsNormal()) {   
         int lw = UI_LAUNCHER_W, lh = UI_LAUNCHER_H;   
@@ -422,6 +445,9 @@ void coreOnFrame() {
 }
 
 static void coreSleepUntil(std::chrono::steady_clock::time_point target){
+  while (net.state() == NetLink::State::Connected &&
+         target - std::chrono::steady_clock::now() > std::chrono::milliseconds(2))
+    net.idle(gb.bus, gb.dots(), 1);
   auto buffer = std::chrono::milliseconds(2);
   if(target - std::chrono::steady_clock::now() > buffer)std::this_thread::sleep_until(target-buffer);
   while(std::chrono::steady_clock::now() < target){

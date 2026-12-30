@@ -1,4 +1,5 @@
 #pragma once
+#include "../LINK/SerialPeer.h"
 #include <cstdint>
 #include <string>
 
@@ -52,6 +53,14 @@ public:
   uint16_t serial_clock_bit();
   void set_serial_clock(bool high);
   void serial_edge();
+  void plug(SerialPeer *other) { peer = other; }
+  bool plugged() const { return peer != nullptr; }
+  void serve_link(uint64_t dots) { peer->service(*this, dots); }
+  bool link_listening() const { return (IO[0x02] & 0x81) == 0x80; }
+  bool link_driving() const { return serial_active; }
+  uint8_t link_clocked(uint8_t in);
+  bool link_waiting() const { return peer && serial_active && serial_bits >= 8; }
+  bool link_resume();
   bool speed_switch();
   void toggle_speed();
   void state(StateStream &s);
@@ -70,7 +79,7 @@ private:
   uint8_t load(uint16_t a);
   uint8_t read_oam(uint8_t a) const;
   void write_oam(uint8_t a, uint8_t v);
-  void serial_finish();
+  void serial_finish(uint8_t in);
   void serial_strt();
 
   GameBoyColor &gb;
@@ -116,6 +125,7 @@ private:
   bool serial_active = false;
   bool serial_clock = false;
   int serial_bits = 0;
+  SerialPeer *peer = nullptr;
 
   //h-blank direct memory access
   uint16_t hdma_source = 0;//stores where the data should be copied FROM

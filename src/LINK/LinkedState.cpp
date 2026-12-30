@@ -6,7 +6,16 @@
 namespace fs = std::filesystem;
 static constexpr int kPixels = 160 * 144;
 
-void LinkedState::cable() {}
+void LinkedState::cable() {
+  for (int i = 0; i < count(); i++) {
+    const int other = i ^ 1;
+    if (other < count()) {
+      plugs_[i].other = &seat(other).bus;
+      seat(i).bus.plug(&plugs_[i]);
+    } else
+      seat(i).bus.plug(nullptr);
+  }
+}
 
 std::string LinkedState::save_for(const std::string &rom, int who) {
   const fs::path normal = fs::path(rom).replace_extension(".sav");
@@ -62,6 +71,7 @@ bool LinkedState::add(const std::string &rom) {
   done_[who] = 0;
   crashed_[who] = false;
   refresh_picture(who);
+  cable();
   select(who);
   return true;
 }
@@ -92,6 +102,7 @@ void LinkedState::close() {
     return;
   select(0);
   extra_.clear();
+  cable();
 }
 
 void LinkedState::select(int who) {
@@ -139,7 +150,6 @@ void LinkedState::run_frame() {
     done_[next] += console.dots() - before;
     if (console.frame_done())
       refresh_picture(next);
-    cable();
   }
   for (int i = 0; i < count(); i++)
     if (!crashed_[i])

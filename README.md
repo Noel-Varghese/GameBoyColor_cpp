@@ -2,7 +2,7 @@
 
 A Game Boy Color emulator I'm writing from scratch in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
 
-> **Status:** work in progress, started in October 2026. The core runs real games, passes 6,695 of 7,175 automated test runs (110 of the 111 Mooneye ROMs among them), and passes `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. Shaders and the link cable are still ahead of me.
+> **Status:** work in progress, started in October 2026. The core runs real games, passes 6,699 of 7,179 automated test runs (110 of the 111 Mooneye ROMs among them), and passes `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. The link cable works in one window and over a network. Shaders are still ahead of me.
 
 ## What I'm aiming for
 
@@ -50,7 +50,7 @@ src/        the emulator itself, shared by every platform
   CMDLineParser/  command line options
   HEART/      start up, main loop, shut down
   JOYPAD/     input
-  LINK/       linked state: 2 to 4 games side by side
+  LINK/       linked state (2 to 4 games side by side), link cable and network link
   Log/        logger
   MODEL/      hardware models (DMG, MGB, SGB, CGB, ...)
   Memory/     the memory bus
@@ -82,8 +82,8 @@ The emulator code lives in `src/`. Anything that only matters for one operating 
 - [ ] 9. Shaders
 - [x] 10. Cheats menu
 - [ ] 11. Accurate serial port
-- [ ] 12. Link layer and self-trade
-- [ ] 13. TCP backend
+- [x] 12. Link layer and self-trade
+- [x] 13. TCP backend
 - [ ] 14. Relay server and rooms
 - [ ] 15. Bluetooth backend
 - [ ] 16. Final polish
@@ -181,6 +181,30 @@ The **Sav** tab in the game picker lists your saves: export, rename, replace (im
 - **Import** copies your current save to `SAV/BCK/`, then the game uses the imported file.
 - Files of the wrong size are refused. A save from another game with the same size can't be detected, which is what the backup is for.
 
+## Trading and link play
+
+Use the game's own link menu once the two games are connected. In Pokémon, talk to the Cable Club lady on the right side of a Pokémon Center.
+
+| Where is the other player? | What to do |
+|---|---|
+| Same computer | **Tools > Linked state** and add the second game. Players 1 and 2 share a cable, so do 3 and 4. |
+| Same Wi-Fi or hotspot | One picks **Tools > Link with a friend > Host**. The other types the host's IP address and presses **Join**. |
+| Bluetooth | Pair the two computers. One picks **Host**, which shows their Bluetooth address. The other types it and presses **Join**. Linux only, and not tested on real hardware yet. |
+
+From a terminal:
+
+```bash
+./learnboy -r game.gbc --host
+./learnboy -r game.gbc --join 192.168.1.5
+```
+
+- **Back up your save first.** Games save before and after a trade. **File > Export save** makes a copy.
+- A network link joins 2 players. Linked state holds up to 4 games in one window.
+- The port is TCP 8765. It is open only while you host and takes one friend. If **Join** fails, check the host's firewall.
+- The game waits for every byte, so a weak connection makes trading slower.
+- Network link does not work on Windows yet.
+- The same game twice in linked state gives player 2 a separate, empty save. Use **File > Import save** to fill it.
+
 ## Testing
 
 One script runs every test ROM and tells you what broke.
@@ -202,6 +226,7 @@ It needs Python 3 and a C++17 compiler. It does not need SDL or a window. A full
 | Check a DMA or HDMA change | `python3 tests/run.py mooneye samesuite gambatte` |
 | Check a cartridge, MBC or clock change | `python3 tests/run.py mooneye rtc3 misc` |
 | Check a joypad change | `python3 tests/run.py samesuite misc` |
+| Check a serial or link change | `python3 tests/run.py link` |
 | See why tests fail | add `--failures` |
 | Work on a few tests | `python3 tests/run.py gambatte --filter oamdma --failures` |
 | Look at one ROM's screen | `python3 tests/run.py --rom path/to/rom.gb --model dmg --screen out.ppm` |
@@ -226,7 +251,7 @@ python3 tests/run.py --update
 
 ### Where the ROMs go
 
-Put them in `src/ROM/`, one folder per suite, with the folder names used by the [game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 collection. Use `--roms FOLDER` if they are somewhere else. A suite whose ROMs are missing is skipped.
+Put them in `src/ROM/`, one folder per suite, with the folder names used by the [game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 collection. Use `--roms FOLDER` if they are somewhere else. A suite whose ROMs are missing is skipped. The `link` suite needs none: the script makes its own two small ROMs.
 
 ### How a test is judged
 
@@ -238,6 +263,7 @@ Put them in `src/ROM/`, one folder per suite, with the folder names used by the 
 | `age`, `samesuite` | the registers, or a PNG for some `age` ROMs |
 | `gbmicrotest` | address `FF82` holds `01` |
 | `gambatte` | after 15 frames, the hex digits, picture or sound/silence named by the file match |
+| `link` | two consoles swap 200 bytes without an error, over the cable and over a local network link |
 
 A few mealybug ROMs without a picture are judged by registers. For `rtc3` and `tellinglys` the script presses the buttons itself.
 
@@ -267,6 +293,7 @@ One ROM can run on several console models, so "runs" is bigger than "ROMs". The 
 | gbmicrotest | 479 / 513 | many of the rest never report a result |
 | gambatte | 4837 / 5225 | PPU, DMA and interrupt timing edges |
 | rtc3 | 6 / 6 | |
+| link | 4 / 4 | |
 | misc | 20 / 24 | power-on RAM and timer values, two colour mismatches |
 
 Nearly all of these also fail in [SameBoy](https://github.com/LIJI32/SameBoy) when it is run through the same checks, so treat them as hard ones.

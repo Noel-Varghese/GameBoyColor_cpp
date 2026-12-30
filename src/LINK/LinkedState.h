@@ -1,9 +1,23 @@
 #pragma once
 #include "../CORE/GameBoyColor.h"
+#include "SerialPeer.h"
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
+
+class CablePlug : public SerialPeer {
+public:
+  MemoryBus *other = nullptr;
+  void send(uint8_t out) override { sent_ = out; }
+  bool receive(uint8_t &in) override {
+    in = other->link_clocked(sent_);
+    return true;
+  }
+
+private:
+  uint8_t sent_ = 0xFF;
+};
 
 class LinkedState {
 public:
@@ -35,6 +49,7 @@ public:
 
 private:
   void cable();
+  CablePlug plugs_[kMaxSeats];
   std::string save_for(const std::string &rom, int seat);
   int slot_for(const std::string &rom, int seat);
 

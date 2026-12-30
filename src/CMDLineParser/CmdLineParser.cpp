@@ -24,6 +24,8 @@ void TCmdLineParser::PrintHelpMessage(){
        << endl;
   cout<<"\t --screenshot FILE \t\t In test mode: when the ROM runs LD B,B, save the screen to FILE (.ppm) instead of checking registers"<<endl;
   cout<<"\t --max-seconds N \t\t In test mode give up after N emulated seconds (default 120)"<<endl;
+  cout<<"\t --host \t\t\t Wait for a friend to link up (network or Bluetooth)"<<endl;
+  cout<<"\t --join ADDRESS \t\t Link up with a friend who is hosting"<<endl;
   cout<<"A path with no option in front of it is considered as the rom"<<endl;
 }
 
@@ -60,6 +62,14 @@ bool TCmdLineParser::ParseCmdLine(int argc, char** argv){
         return false; 
       } 
       m_ModelSet = true; 
+    } else if (arg == "--host") {
+      m_Host = true;
+    } else if (arg == "--join") {
+      if (i + 1 >= argc) {
+        Log_ERROR(arg + " needs an address");
+        return false;
+      }
+      m_Join = argv[++i];
     } else if (arg == "-t" || arg == "--test") {
       m_TestMode = true;
     }else if (arg == "--screenshot") {

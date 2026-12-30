@@ -65,7 +65,11 @@ bool GameBoyColor::load(const std::string &path, const std::string &save_path) {
   return true;
 }
 
-bool GameBoyColor::step() { return cpu.step(); }
+bool GameBoyColor::step() {
+  if (bus.link_waiting() && !bus.link_resume())
+    return true;
+  return cpu.step();
+}
 
 bool GameBoyColor::frame_done() {
   const bool vblank = ppu.consumeFrameReady();
@@ -123,6 +127,8 @@ void GameBoyColor::advance(uint8_t clocks) {
     bus.DMA_tick((uint8_t)(clocks - dma_paid));
   cart.tick(dots);
   apu.tick(dots);
+  if (bus.plugged())
+    bus.serve_link(total_dots);
 }
 
 void GameBoyColor::catch_up_dma(uint32_t halfDots) {

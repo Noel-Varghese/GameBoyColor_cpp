@@ -5,6 +5,7 @@
 #include "../CORE/GameBoyColor.h"
 #include "../SAVES/SaveStore.h"
 #include "CheatWin.h"
+#include "LinkWindow.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_opengl3.h"
@@ -188,6 +189,8 @@ static void menuBar(SDL_Window* win, GameBoyColor& gb, int speedPercent, const G
       if (ImGui::MenuItem("Close linked state")) out.link_close = true;
       ImGui::EndMenu();
     }
+    if (screens.net && ImGui::MenuItem("Link with a friend...", nullptr, false, screens.list.empty()))
+      LinkWindow_open();
     ImGui::Separator();
     if (ImGui::BeginMenu("Emulation Speed")) {
       for (const speed::Option &o : speed::kOptions) {
@@ -286,6 +289,7 @@ GameUIResult GameUI_frame(SDL_Window *win, const uint32_t *pixels, GameBoyColor 
   out.state = StateMenu_draw(gb, gb.state_path());
   drawOverlays(speedPercent, showMenu);
   cheats_window.draw(cheats, std::filesystem::path(rom).stem().string()); 
+  if (screens.net) LinkWindow_draw(*screens.net);
   out.typing = ImGui::GetIO().WantTextInput || cheats_window.HasFocus();
   ImGui::Render();
 

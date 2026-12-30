@@ -5,6 +5,7 @@
 #include "StateMenu.h"
 
 struct SDL_Window;
+class NetLink;
 struct GameBoyColor;
 
 constexpr int UI_LINK_PAD = 6;
@@ -17,6 +18,7 @@ struct GameUIScreens {
   std::vector<GameUIScreen> list;
   int active = 0;
   int max = 4;
+  NetLink *net = nullptr;
 };
 
 struct GameUIResult {
