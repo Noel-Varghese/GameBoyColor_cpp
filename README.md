@@ -2,7 +2,7 @@
 
 A Game Boy Color emulator I'm writing from scratch in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
 
-> **Status:** work in progress, started in October 2026. The core runs real games, passes 110 of the 111 Mooneye ROMs I test, and passes `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. Shaders and the link cable are still ahead of me.
+> **Status:** work in progress, started in October 2026. The core runs real games, passes 6,695 of 7,175 automated test runs (110 of the 111 Mooneye ROMs among them), and passes `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. Shaders and the link cable are still ahead of me.
 
 ## What I'm aiming for
 
@@ -61,6 +61,7 @@ src/        the emulator itself, shared by every platform
   UI/         game picker, menus, cheats and the Sav tab
   Video/      window and screen
   ROM/        test ROMs (not in git, bring your own)
+tests/      the automated test runner (run.py, runner.cpp, baseline.txt)
 GUI/        Dear ImGui
 PLATFORM/   per-OS bits: Linux, Window, MacOS, IOS, Android
 ```
@@ -182,14 +183,93 @@ The **Sav** tab in the game picker lists your saves: export, rename, replace (im
 
 ## Testing
 
-I'm testing against:
+One script runs every test ROM and tells you what broke.
 
-- Mooneye test suite (110 of 111 ROMs passing)
-- Blargg: `cpu_instrs`, `instr_timing`, `interrupt_time`, `dmg_sound`
-- age-test-roms
-- `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell` (all passing)
+```bash
+python3 tests/run.py
+```
 
-The test ROMs are not part of the repo (they live in `src/ROM/` locally and git ignores them).
+It needs Python 3 and a C++17 compiler. It does not need SDL or a window. A full run takes about 4 minutes on 2 cores, and less with more.
+
+### What to use when
+
+| You want to... | Run |
+|---|---|
+| Check nothing broke, before a commit | `python3 tests/run.py` |
+| Check a CPU, timer or interrupt change | `python3 tests/run.py mooneye wilbertpol blargg gbmicrotest age` |
+| Check a PPU change | `python3 tests/run.py acid2 mealybug mooneye gbmicrotest age gambatte` |
+| Check a sound change | `python3 tests/run.py samesuite blargg gambatte` |
+| Check a DMA or HDMA change | `python3 tests/run.py mooneye samesuite gambatte` |
+| Check a cartridge, MBC or clock change | `python3 tests/run.py mooneye rtc3 misc` |
+| Check a joypad change | `python3 tests/run.py samesuite misc` |
+| See why tests fail | add `--failures` |
+| Work on a few tests | `python3 tests/run.py gambatte --filter oamdma --failures` |
+| Look at one ROM's screen | `python3 tests/run.py --rom path/to/rom.gb --model dmg --screen out.ppm` |
+| Test the real program without a window | `./learnboy --test -r rom.gb` (Mooneye-style ROMs) |
+| Hunt a crash or bad memory access | `./build.sh debug`, then play |
+| Check sound quality, speed, menus, controls | play a game yourself, the tests can't judge these |
+
+After any change, run the full set once more. A fix in one area often moves timing in another.
+
+### The baseline
+
+`tests/baseline.txt` lists every test that passed last time. Each run compares against it:
+
+- `newly passing` is what you fixed.
+- `newly FAILING` and the `broke:` lines are what you broke. The script then exits with code 1.
+
+When you're happy with a change, save the new list:
+
+```bash
+python3 tests/run.py --update
+```
+
+### Where the ROMs go
+
+Put them in `src/ROM/`, one folder per suite, with the folder names used by the [game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 collection. Use `--roms FOLDER` if they are somewhere else. A suite whose ROMs are missing is skipped.
+
+### How a test is judged
+
+| Suite | Passes when |
+|---|---|
+| `mooneye` | the ROM runs `LD B,B` with B C D E H L = 3 5 8 13 21 34 |
+| `wilbertpol` | same registers, but it ends on opcode `0xED` |
+| `blargg`, `acid2`, `mealybug`, `misc`, `rtc3` | the screen matches the PNG next to the ROM |
+| `age`, `samesuite` | the registers, or a PNG for some `age` ROMs |
+| `gbmicrotest` | address `FF82` holds `01` |
+| `gambatte` | after 15 frames, the hex digits, picture or sound/silence named by the file match |
+
+A few mealybug ROMs without a picture are judged by registers. For `rtc3` and `tellinglys` the script presses the buttons itself.
+
+One ROM can run on several console models, so "runs" is bigger than "ROMs". The models are `dmg0 dmg mgb sgb sgb2 cgb0 cgb cgbd cgbe`.
+
+### How it works
+
+`run.py` builds a small headless program, `tests/.build/runner`, from the emulator core plus `tests/runner.cpp`. The runner plays one ROM and prints the registers, a few memory bytes, whether there was sound, and the last picture. `run.py` judges that output.
+
+- The window, menus and `APU/APUOutput.cpp` (the SDL sound output) are left out. `runner.cpp` has stand-ins for the sound output functions, so a new one needs a stand-in there too.
+- A new folder under `src/` that the core needs goes in `CORE_DIRS` in `run.py`.
+- `--report results.tsv` writes one line per test, handy for comparing two runs.
+
+**House rule:** the emulator never checks which ROM or test is running. If a test needs that to pass, it stays failing.
+
+### What still fails
+
+| Suite | Runs passed | Mostly about |
+|---|---|---|
+| mooneye | 503 / 504 | one MGB "madness" test |
+| wilbertpol | 636 / 653 | CGB `ly_lyc` and boot register tests |
+| blargg | 16 / 16 | |
+| acid2 | 4 / 4 | |
+| mealybug | 54 / 74 | registers changed in the middle of a line |
+| age | 65 / 78 | mid-line palette and LCDC changes, speed switching |
+| samesuite | 75 / 78 | three sound edge cases |
+| gbmicrotest | 479 / 513 | many of the rest never report a result |
+| gambatte | 4837 / 5225 | PPU, DMA and interrupt timing edges |
+| rtc3 | 6 / 6 | |
+| misc | 20 / 24 | power-on RAM and timer values, two colour mismatches |
+
+Nearly all of these also fail in [SameBoy](https://github.com/LIJI32/SameBoy) when it is run through the same checks, so treat them as hard ones.
 
 ## Legal
 
@@ -202,7 +282,7 @@ This project does not include any copyrighted ROMs or BIOS files. You need to su
 - [gbdev.io](https://gbdev.io/) - community resources and test ROMs
 - [Mooneye test suite](https://github.com/Gekkio/mooneye-test-suite) - accuracy tests
 - [age-test-roms](https://github.com/c-sp/age-test-roms) - more accuracy tests
-- [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon - my PPU and CPU write timing follow it (Expat/MIT licence, see `src/PPU/PPU.h`)
+- [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon - my sound, PPU, DMA and CPU write timing follow it (Expat/MIT licence, see `THIRD_PARTY_LICENSES.md`)
 
 ## License
 

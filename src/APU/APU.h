@@ -13,6 +13,7 @@ class APU {
 public:
   static constexpr uint32_t kSampleRate = 48000;
   static constexpr int kChunkFrames = 512;
+  static constexpr uint32_t kCPUClock = 4194304;//the master clock;everything derives the timing from this
 
   explicit APU(GameBoyColor &gb) : gb(gb) {}
   ~APU() { shutdown(); }
@@ -22,7 +23,12 @@ public:
   void set_headless(bool on);
   void use_speaker(bool on);
   void tick(uint8_t cycles);   // advances the sound channels by CPU cycles
+  void clock(uint8_t ticks) { core.pending = (uint16_t)(core.pending + ticks); }
+  void begin_step() { core.pcm_mask[0] = core.pcm_mask[1] = 0xFF; }
   void div_event();            // clocks the APU frame sequencer
+  void div_secondary_event();
+  bool envelope_tick_pending() const { return core.pending_envelope_tick; }
+  void delayed_envelope_tick();
   uint8_t read(uint16_t add);  // reads sound registers and wave RAM
   void write(uint16_t add, uint8_t val); // writes to sound registers and wave RAM
   void set_volume(float v);
@@ -32,87 +38,137 @@ public:
   void discard();
 
 private:
-  struct SqChannel{
-    bool enabled;
-    bool dac;//to see if channel was triggered and if it is active
-    int32_t timer;
-    uint8_t duty_pos;
-    uint16_t length;
-    uint8_t volume;
-    uint8_t env_timer;//countdown until next envelope step
+  struct EnvelopeClock {
+    bool locked = false;
+    bool clock = false;
+    bool should_lock = false;
   };
 
-  struct WaveCh{
-    bool enabled;
-    bool dac;
-    int32_t timer;
-    uint8_t pos;
-    uint16_t length;
-    uint8_t volume;
-    uint8_t env_timer;//envelope timer
+  struct SqChannel {
+    uint16_t length = 0;
+    uint8_t volume = 0;
+    uint8_t env_countdown = 0;
+    uint8_t duty_pos = 0;
+    bool suppressed = false;
+    uint16_t countdown = 0;
+    uint16_t freq = 0;
+    bool length_enabled = false;
+    EnvelopeClock envelope;
+    uint8_t delay = 0;
+    bool did_tick = false;
+    bool just_reloaded = false;
+    bool clock_active = false;
+    bool duty_output = false;
   };
 
-  struct NoiseCh{
-    bool enabled;
-    bool dac;
-    int32_t timer;
-    uint16_t LFSR;//linear feedback shift register
+  struct WaveCh {
+    bool dac = false;
+    uint16_t length = 0;
+    uint8_t shift = 4;
+    uint16_t freq = 0;
+    bool length_enabled = false;
+    uint16_t countdown = 0;
+    uint8_t pos = 0;
+    uint8_t sample_byte = 0;
+    bool just_read = false;
+    bool pulsed = false;
+    uint8_t bugged_read = 0;
+  };
+
+  struct NoiseCh {
+    uint16_t length = 0;
+    uint8_t volume = 0;
+    uint8_t env_countdown = 0;
+    uint16_t LFSR = 0;//linear feedback shift register
     /*
       he most commonly used linear function of single bits is exclusive-or (XOR).
       Thus, an LFSR is most often a shift register whose input bit is driven by the XOR of some bits of the overall shift register value.
      */
-    uint16_t length;
-    uint8_t volume;
-    uint8_t env_timer;
+    bool narrow = false;
+    uint8_t countdown = 0;
+    uint16_t counter = 0;
+    bool length_enabled = false;
+    uint8_t alignment = 0;
+    bool sample = false;
+    bool did_step = false;
+    bool reloaded = false;
+    uint8_t delayed_start = 0;
+    EnvelopeClock envelope;
+    bool counting = false;
+    bool background_counting = false;
+    bool stepped_in_narrow = false;
+    bool bit7_before_step = false;
+    bool started_without_dac = false;
+    bool feedback_latch = false;
   };
+
+  struct Core {
+    bool power = false;
+    uint16_t pending = 0;
+    uint8_t out[4]{};
+    bool active[4]{};
+    uint8_t div_divider = 0;
+    uint8_t lf_div = 0;
+    uint8_t sweep_countdown = 0;
+    uint8_t sweep_calc_countdown = 0;
+    uint8_t sweep_reload_timer = 0;
+    uint16_t sweep_addend = 0;
+    uint16_t sweep_shadow = 0;
+    bool unshifted_sweep = false;
+    bool instant_sweep_done = false;
+    uint8_t restart_hold = 0;
+    uint16_t completed_addend = 0;
+    SqChannel sq[2];
+    WaveCh wave;
+    NoiseCh noise;
+    uint8_t skip_div_event = 0;
+    uint8_t pcm_mask[2] = {0xFF, 0xFF};
+    bool pending_envelope_tick = false;
+  };
+
+  bool cgb() const;
+  bool upToCgbC() const;
+  bool isCgbDE() const;
+  bool doubleSpeed() const;
+  uint8_t &io(uint8_t reg) { return regs[reg - 0x10]; }
+  bool dacEnabled(int index);
+  void setOutput(int index, uint8_t value);
+  void squareSample(int index);
+  void waveSample();
+  void run();
+  void powerOn();
+  uint8_t readReg(uint8_t reg);
+  void writeReg(uint8_t reg, uint8_t value);
+  void writeSquare(int index, uint8_t reg, uint8_t value);
+  void writeWaveTrigger(uint8_t value);
+  void writeNoiseTrigger(uint8_t value);
+  void tickSquareEnvelope(int index);
+  void tickNoiseEnvelope();
+  void nrx2Glitch(uint8_t &volume, uint8_t value, uint8_t old, uint8_t &countdown, EnvelopeClock &lock);
+  void sweepDone();
+  void triggerSweep();
+  void sweepWriteGlitch(uint8_t value);
+  void updateLfsr();
+  bool lfsrFeedback();
+  void shiftLfsr(bool high);
+  void stepLfsr();
+  void clockLfsr();
+  uint8_t waveBusByte();
+  void prepareNoiseStart();
+  void writeNR43(uint8_t value);
 
   bool open_stream();
   uint32_t base_rate();
   int target_queue_bytes();
-  uint8_t R(uint16_t add);
-  uint16_t sq1_freq();
-  uint16_t sq2_freq();
-  uint16_t wave_freq();
-  int32_t noise_period();
-  void clock_lfsr();
-  void update_digital();
   void recompute_mix();
   void flush_audio();
   void emit_sample();
-  void run_cycles(uint32_t n);
-  void LoadPowerUpState();
-  void clock_length();
-  uint16_t sweep_calc();
-  void sweep_step();
-  bool WaveRamAccessible();
-  bool nrx4_write(uint8_t value, bool LengthWasEnabled, uint16_t &length,
-                  uint16_t max_length, bool &enabled);
-  void powerOFF();
-  void powerON();
 
   GameBoyColor &gb;
 
-  int32_t wave_age = 1000;//dots since the wave channel last fetched a sample (1000 = "a long time ago")
+  Core core;
+  uint8_t regs[0x30]{};
 
-  bool cgb_mode = false;
-  bool power = true;
-  uint8_t regs[0x17]{};
-  uint8_t wave_RAM[16]{};
-  uint8_t FrameStep = 0;
-
-  SqChannel sq1{}, sq2{};
-  WaveCh wav{};
-  NoiseCh noise{};
-
-  //all the sweeps: CH1's pitch-bend mechanism
-  //channel 1 freq variables
-  bool sweepEnabled = false;//bit 7 of 0xFF10
-  uint8_t sweepTimer = 0;
-  uint16_t sweep_shadow = 0;//helps calculate next freq without modifying the current one
-  bool sweep_negate_used = false;//tracks whether a negative freq sweep calculation has been used
-
-
-  uint8_t digital[4]{};//stores digital output values
   float mix_lft = 0.f, mix_rght = 0.f;//left and right speaker
 
   uint32_t sample_acc = 0;//accumulates CPU/APU timing info for sample generation

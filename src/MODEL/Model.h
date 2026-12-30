@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <string>
 
-enum class HwModel : uint8_t { DMG0, DMG, MGB, SGB, SGB2, CGB0, CGB };
+enum class HwModel : uint8_t { DMG0, DMG, MGB, SGB, SGB2, CGB0, CGB, CGBD, CGBE };
 
 struct ModelProfile {
   HwModel id;

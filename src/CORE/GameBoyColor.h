@@ -39,6 +39,8 @@ struct GameBoyColor {
 
   void advance(uint8_t clocks);
   void begin_speed_switch(bool cpuWillPause);
+  void catch_up_dma(uint32_t halfDots);
+  bool dma_blocks_sprites(uint32_t halfDots);
   void state(StateStream &s);
   void (*on_breakpoint)(GameBoyColor &) = nullptr;
 
@@ -60,5 +62,6 @@ private:
   uint32_t half_dot = 0;
   uint8_t speed_countdown = 0;
   uint8_t speed_freeze = 0;
+  uint8_t dma_paid = 0;
   uint64_t total_dots = 0;     // every dot emulated so far
 };

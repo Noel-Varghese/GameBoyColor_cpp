@@ -30,8 +30,16 @@ public:
 
 private:
   uint8_t ip_lines();
+  void sgb_receive(uint8_t before, uint8_t now);
   GameBoyColor &gb;
   uint8_t pressed = 0;
   uint8_t select_bits = 0x30;
   bool wake_req = false;
+  bool sgb_listening = false;
+  bool sgb_ready = false;
+  bool sgb_stop = false;
+  uint16_t sgb_header = 0;
+  uint16_t sgb_bits = 0;
+  uint8_t players = 1;
+  uint8_t player = 0;
 };

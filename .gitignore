@@ -14,3 +14,6 @@ learnboy
 learnboy.exe
 assets/
 backup_before_patch_*/
+
+tests/.build/
+__pycache__/

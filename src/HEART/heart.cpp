@@ -220,7 +220,7 @@ void coreRun() {
       coreOnFrame();
       continue;
     }
-    if (!gb.step()) {
+    if (!gb.step() || (test_mode && gb.cpu.is_locked())) {
       if (test_mode && !test_done) {
 	printf("RESULT CRASH unknown opcode\n");
         exit_code = 3;

@@ -10,6 +10,8 @@ static const ModelProfile kProfiles[] = {
   {HwModel::SGB2, "sgb2", false, true,  0xFF00, 0x0014, 0x0000, 0xC060, 0, 0, 0xD850, 1, 0x30, 0xF0},
   {HwModel::CGB0, "cgb0", true,  false, 0x1180, 0x0000, 0x0008, 0x007C, 0xFF56, 0x000D, 0x2884, 65828, 0x30, 0xF1},
   {HwModel::CGB,  "cgb",  true,  false, 0x1180, 0x0000, 0x0008, 0x007C, 0xFF56, 0x000D, 0x2678, 65828, 0x30, 0xF1},
+  {HwModel::CGBD, "cgbd", true,  false, 0x1180, 0x0000, 0x0008, 0x007C, 0xFF56, 0x000D, 0x2678, 65828, 0x30, 0xF1},
+  {HwModel::CGBE, "cgbe", true,  false, 0x1180, 0x0000, 0x0008, 0x007C, 0xFF56, 0x000D, 0x2678, 65828, 0x30, 0xF1},
 };
 
 const ModelProfile &ModelFind(HwModel m) {
@@ -26,4 +28,4 @@ bool ModelParse(const std::string &name, HwModel &out) {
 }
 
 
-const char *ModelNames(){return "dmg0, dmg, mgb, sgb, sgb2, cgb0, cgb";}
+const char *ModelNames(){return "dmg0, dmg, mgb, sgb, sgb2, cgb0, cgb, cgbd, cgbe";}

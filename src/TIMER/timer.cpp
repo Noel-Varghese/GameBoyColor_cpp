@@ -2,6 +2,7 @@
 #include "../CORE/GameBoyColor.h"
 #include "../Memory/MemoryBus.h"
 #include "../APU/APU.h"
+#include "../CPU/CPU.h"
 #include "../MODEL/Model.h"
 #include "../STATE/StateStream.h"
 #include <cstdint>
@@ -41,9 +42,15 @@ void Timer::init() {
   reload_CountDown = 0;
   reloadedThisTick = false;
   divHold = 0;
+  divSilent = 0;
+  apuPhase = 0;
+  writingDiv = false;
 }
 
-void Timer::hold_div(uint8_t clocks) { divHold = clocks; }
+void Timer::hold_div(uint8_t audible, uint8_t silent) {
+  divHold = (uint8_t)(audible + silent);
+  divSilent = silent;
+}
 
 void Timer::set_sgb_boot_div(int headerOnes) {
   div_counter = (uint16_t)(0xDD74 - 4 * headerOnes);
@@ -51,6 +58,12 @@ void Timer::set_sgb_boot_div(int headerOnes) {
 }
 
 uint16_t Timer::apu_div_bit(){return gb.bus.double_speed() ? 0x2000: 0x1000;}
+
+void Timer::clock_apu() {
+  if (gb.apu.envelope_tick_pending())
+    gb.apu.delayed_envelope_tick();
+  gb.apu.clock(gb.bus.double_speed() ? 1 : 2);
+}
 
 void Timer::tick(uint8_t cycles) {
   reloadedThisTick = false;
@@ -64,6 +77,13 @@ void Timer::tick(uint8_t cycles) {
     }
     if (divHold) {
       divHold--;
+      if (divHold >= divSilent && (++apuPhase & 3) == 0)
+        clock_apu();
+      continue;
+    }
+    if (gb.cpu.is_stopped()) {
+      if ((++apuPhase & 3) == 0)
+        clock_apu();
       continue;
     }
     uint16_t oldCounter = div_counter;
@@ -74,9 +94,13 @@ void Timer::tick(uint8_t cycles) {
       increment_TIMA();
     if ((oldCounter & apu_bit) && !(div_counter & apu_bit))
       gb.apu.div_event();
+    else if (!(oldCounter & apu_bit) && (div_counter & apu_bit))
+      gb.apu.div_secondary_event();
     if (ser_bit && (uint16_t)(oldCounter + kSerialPhase) & ser_bit &&
         !((uint16_t)(div_counter + kSerialPhase) & ser_bit))
       gb.bus.serial_edge();
+    if ((div_counter & 3) == 0)
+      clock_apu();
   }
 }
 
@@ -98,8 +122,11 @@ void Timer::write(uint16_t add, uint8_t val) {
   case 0xFF04:
     if (TimerSignal(div_counter, TAC))
       increment_TIMA();
-    if (div_counter & apu_div_bit())
+    if (div_counter & apu_div_bit()) {
+      writingDiv = true;
       gb.apu.div_event();
+      writingDiv = false;
+    }
     {
       const uint16_t sb = gb.bus.serial_clock_bit();
       if (sb && ((uint16_t)(div_counter + kSerialPhase) & sb))
@@ -139,4 +166,6 @@ void Timer::state(StateStream &s) {
   s.io(reload_CountDown, 0, 4);
   s.io(reloadedThisTick);
   s.io(divHold, 0, 8);
+  s.io(divSilent, 0, 8);
+  s.io(apuPhase);
 }

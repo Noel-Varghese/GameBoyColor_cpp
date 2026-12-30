@@ -46,6 +46,7 @@ void CPU::reset(){
   halted = false;
   HaltBug = false;
   stopped = false;
+  locked = false;
   justHalted = false;
   pendingClocks = 0;
   speedPause = 0;
@@ -66,6 +67,7 @@ void CPU::state(StateStream &s) {
   s.io(halted);
   s.io(HaltBug);
   s.io(stopped);
+  s.io(locked);
   s.io(justHalted);
   s.io(speedPause, 0, 0x20008);
 }
@@ -96,9 +98,10 @@ bool CPU::CPU_execute(){
     snprintf(buff, sizeof(buff), "UNKNOWN OPCODE %02X AT PC=%04X",
 	     current_opcode, (unsigned)(uint16_t)(registers.PC - 1));
     Log_ERROR(std::string(buff));
-    return false;
+    locked = true;
   }
-  (this->*current_exec)();
+  else
+    (this->*current_exec)();
   return true;
 }
 
@@ -149,6 +152,10 @@ void CPU::ServiceInterrupts() {//services one interrupt
 }
 
 bool CPU::CPU_cycle() {
+  if (locked) {
+    cpu_run(4);
+    return true;
+  }
   if (stopped) {
     if (gb.joypad.consume_wake())
       stopped = false;
@@ -178,6 +185,7 @@ bool CPU::CPU_cycle() {
       return true;
     halted = false;
     gb.bus.hdma_wake();
+    gb.bus.DMA_tick(4);
   }
   if (ime && pending) {//service the interupt
     ServiceInterrupts();
@@ -245,15 +253,20 @@ void CPU::cpu_STOP_n() {
   cpu_sync();
   const bool waiting = pendingInterrupts() != 0;
   gb.bus.write(0xFF04, 0);
-  gb.timer.hold_div((uint8_t)((waiting ? 0 : 4) + (ime ? 0 : 4)));
+  gb.timer.hold_div(waiting ? 0 : 4, ime ? 0 : 4);
   gb.bus.hdma_halt();
   if (!waiting) {
     fetch8();
-    cpu_sync();
+    cpu_run(1);
+    pendingClocks -= 1;
   }
+  stopped = true;
+  cpu_sync();
   if (gb.bus.speed_switch()) {
+    stopped = false;
     gb.begin_speed_switch(!waiting);
     gb.bus.hdma_wake();
+    gb.bus.DMA_tick(4);
     if (!waiting) {
       halted = true;
       justHalted = true;
@@ -262,7 +275,6 @@ void CPU::cpu_STOP_n() {
     }
     return;
   }
-  stopped = true;
 } //0x10
 void CPU::cpu_LD_DE_nn() {registers.DE = fetch16();} //0x11
 void CPU::cpu_LD_DE_A() {mem_write(registers.DE, registers.A);} //0x12

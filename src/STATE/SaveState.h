@@ -20,7 +20,7 @@ namespace savestate {
   
 constexpr int kSlotCount = 10;
 constexpr int kThumbW = 160, kThumbH = 144;
-constexpr uint32_t kFormatVersion = 2;
+constexpr uint32_t kFormatVersion = 3;
 
 std::vector<uint8_t> capture(GameBoyColor &gb, size_t sizeHint = 0);
 bool restore(GameBoyColor &gb, const std::vector<uint8_t> &snapshot);

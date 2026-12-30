@@ -38,7 +38,7 @@ void PPU::statUpdate() {
   if (gb_->bus.dma_active() && (statBits_ & 3) == 2)
     statBits_ &= (uint8_t)~3;
   const bool previous = statLine_;
-  if (lyForCompare_ != -1 || !gb_->bus.double_speed()) {
+  if (lyForCompare_ != -1 || (!lateRevision() && !gb_->bus.double_speed())) {
     if (lyForCompare_ == (int)regs_.lyc) {
       lycLine_ = true;
       statBits_ |= 4;
@@ -58,6 +58,14 @@ void PPU::statUpdate() {
     statLine_ = true;
   if (statLine_ && !previous)
     gb_->bus.request_interrupt(1);
+}
+
+bool PPU::lateRevision() const { return gb_->model().id >= HwModel::CGBD; }
+
+void PPU::dmaChanged(bool finished) {
+  if (finished && state_ == 8)
+    statBits_ |= 2;
+  statUpdate();
 }
 
 void PPU::wyCheck() {
@@ -103,6 +111,7 @@ void PPU::tick(uint32_t halfDots) {
   if (!LCD_ON())
     return;
   int n = (int)halfDots;
+  fed_ = 0;
   if (wyTriggered_) {
     wyCheckScheduled_ = false;
   } else if (wyCheckScheduled_) {
@@ -124,6 +133,7 @@ void PPU::tick(uint32_t halfDots) {
 
 void PPU::run(int halfDots) {
   budget_ += halfDots;
+  fed_ += halfDots;
   if (budget_ <= wait_) {
     wait_ -= budget_;
     budget_ = 0;
@@ -178,7 +188,7 @@ void PPU::run(int halfDots) {
         oamWriteBlocked_ = hwCGB_;
         PPU_SLEEP(6, 1);
         regs_.ly = currentLine_;
-        oamReadBlocked_ = !gb_->bus.double_speed();
+        oamReadBlocked_ = !gb_->bus.double_speed() || lateRevision();
         lyForCompare_ = currentLine_ ? -1 : 0;
         if (currentLine_ != 0) {
           modeForIrq_ = 2;
@@ -199,6 +209,7 @@ void PPU::run(int halfDots) {
         nVisible_ = origVisible_ = 0;
 
         for (oamIndex_ = 0; oamIndex_ < 40; oamIndex_++) {
+          spriteBlocked_ = gb_->dma_blocks_sprites((uint32_t)(fed_ - budget_ + 2));
           if (hwCGB_)
             addObject(oamIndex_);
           PPU_SLEEP(8, 2);
@@ -299,12 +310,14 @@ void PPU::run(int halfDots) {
             if (objAbort_)
               goto abortObject;
             fetcherStep();
+            syncDma();
             busY_ = oamRead((uint8_t)(visible_[nVisible_ - 1] * 4 + 2));
             objFlags_ = oamRead((uint8_t)(visible_[nVisible_ - 1] * 4 + 3));
             cyclesForLine_ += 2;
             PPU_SLEEP(20, 2);
             if (objAbort_)
               goto abortObject;
+            syncDma();
             objAddr_ = objectLineAddress(objY_[nVisible_ - 1], busY_, objFlags_);
             objData_[0] = vramRead(objAddr_);
             cyclesForLine_ += 2;
@@ -314,6 +327,7 @@ void PPU::run(int halfDots) {
             duringObjFetch_ = false;
             cyclesForLine_++;
             objAddr_ = objectLineAddress(objY_[nVisible_ - 1], busY_, objFlags_);
+            syncDma();
             objData_[1] = vramRead((uint16_t)(objAddr_ + 1));
             PPU_SLEEP(40, 1);
             overlayObject(
@@ -362,7 +376,8 @@ void PPU::run(int halfDots) {
         if (!gb_->bus.double_speed()) {
           statBits_ &= (uint8_t)~3;
           modeForIrq_ = 0;
-          oamReadBlocked_ = oamWriteBlocked_ = false;
+          oamReadBlocked_ = lateRevision();
+          oamWriteBlocked_ = false;
           vramReadBlocked_ = vramWriteBlocked_ = false;
         }
         cyclesForLine_++;
@@ -407,6 +422,10 @@ void PPU::run(int halfDots) {
             gb_->bus.request_interrupt(1);
           modeForIrq_ = 1;
           statUpdate();
+          if (blankFrame_) {
+            frame_.fill(0xFFFFFFFF);
+            blankFrame_ = false;
+          }
           FrameReady_ = true; //tells the display frame is ready
         }
         PPU_SLEEP(13, kDotsPerLine - 5);
@@ -416,14 +435,14 @@ void PPU::run(int halfDots) {
       statUpdate();
       PPU_SLEEP(19, 2);
       regs_.ly = 153;
-      PPU_SLEEP(14, 4);
-      if (!gb_->bus.double_speed())
+      PPU_SLEEP(14, lateRevision() ? 2 : 4);
+      if (!lateRevision() && !gb_->bus.double_speed())
         regs_.ly = 0;
       lyForCompare_ = 153;
       statUpdate();
-      PPU_SLEEP(15, 2);
+      PPU_SLEEP(15, lateRevision() ? 4 : 2);
       regs_.ly = 0;
-      lyForCompare_ = gb_->bus.double_speed() ? 153 : -1;
+      lyForCompare_ = (lateRevision() || gb_->bus.double_speed()) ? 153 : -1;
       statUpdate();
       PPU_SLEEP(16, 4);
       lyForCompare_ = 0;
@@ -437,21 +456,22 @@ void PPU::run(int halfDots) {
 }
 
 
+void PPU::syncDma() {
+  if (gb_->bus.dma_active() && fed_ > budget_)
+    gb_->catch_up_dma((uint32_t)(fed_ - budget_));
+}
+
 uint8_t PPU::vramRead(uint16_t addr) const {
-  return gb_->bus.vram((addr >> 13) & 1)[addr & 0x1FFF];
+  return gb_->bus.ppu_vram(addr);
 }
 
 uint8_t PPU::oamRead(uint8_t addr) const {
-  const uint8_t *oam = gb_->bus.oam();
-  const int dest = gb_->bus.dma_position();
-  if (dest > 0 && dest < 0xA0)
-    return oam[(dest & ~1) | (addr & 1)];
-  return oam[addr % 0xA0];
+  return gb_->bus.ppu_oam(addr);
 }
 
 void PPU::addObject(int index) {
-  const bool dma = gb_->bus.dma_active();
   const bool halted = gb_->cpu.is_halted();
+  const bool dma = halted ? gb_->bus.dma_active() : spriteBlocked_;
   if (!dma || halted) {
     busY_ = oamRead((uint8_t)(index * 4));
     busX_ = oamRead((uint8_t)(index * 4 + 1));
@@ -538,8 +558,15 @@ void PPU::updateWxGlitch() {
       (uint8_t)(posInLine_ + 7 + (windowBeingFetched_ ? 1 : 0)) == regs_.wx;
 }
 
-uint8_t PPU::tileSelData(bool &use) {
+uint8_t PPU::tileSelData(bool &use, bool &revD) {
+  revD = false;
   if (lastTileset_) {
+    if (gb_->model().id == HwModel::CGBD) {
+      revD = true;
+      use = false;
+      tileDataAddr_ &= (uint16_t)~0x1000;
+      return 0;
+    }
     use = !(currentTile_ & 0x80);
     return currentTile_;
   }
@@ -568,12 +595,15 @@ void PPU::fetcherStep() {
       x = regs_.scx >> 3;
     else
       x = ((regs_.scx + posInLine_ + 8 - ((hwCGB_ && !duringObjFetch_) ? 1 : 0)) / 8) & 0x1F;
+    if (lateRevision())
+      fetcherY_ = row();
     tileIndexAddr_ = (uint16_t)(map + x + row() / 8 * 32);
     fetchState_++;
     break;
   }
   case 1:
     if (!cgbWxGlitch_) {
+      syncDma();
       currentTile_ = vramRead(tileIndexAddr_);
       currentAttr_ = CGB_ ? vramRead((uint16_t)(tileIndexAddr_ + 0x2000)) : 0;
     }
@@ -587,7 +617,8 @@ void PPU::fetcherStep() {
     if (currentAttr_ & 0x08)
       addr += 0x2000;
     const int flip = (currentAttr_ & 0x40) ? 7 : 0;
-    tileDataAddr_ = (uint16_t)(addr + ((row() & 7) ^ flip) * 2 + (fetchState_ == 4 ? 1 : 0));
+    const uint8_t y = lateRevision() ? fetcherY_ : row();
+    tileDataAddr_ = (uint16_t)(addr + ((y & 7) ^ flip) * 2 + (fetchState_ == 4 ? 1 : 0));
     fetchState_++;
     break;
   }
@@ -597,13 +628,16 @@ void PPU::fetcherStep() {
       fetchState_++;
       break;
     }
-    bool glitched = false;
+    bool glitched = false, revD = false;
+    syncDma();
     if (tileSelGlitch_)
-      fetchData_[0] = tileSelData(glitched);
+      fetchData_[0] = tileSelData(glitched, revD);
     if (!glitched)
       fetchData_[0] = vramRead(tileDataAddr_);
     if (lastTileset_ && tileSelGlitch_)
       dataForSelGlitch_ = vramRead(tileDataAddr_);
+    else if (revD)
+      dataForSelGlitch_ = vramRead((uint16_t)(tileDataAddr_ & ~0x1000));
     fetchState_++;
     break;
   }
@@ -615,13 +649,19 @@ void PPU::fetcherStep() {
         windowTileX_ = (uint8_t)((windowTileX_ + 1) & 0x1F);
       break;
     }
-    bool glitched = false;
-    if (tileSelGlitch_)
-      fetchData_[1] = tileSelData(glitched);
+    bool glitched = false, revD = false;
+    syncDma();
+    if (tileSelGlitch_) {
+      fetchData_[1] = tileSelData(glitched, revD);
+      if (revD)
+        tileDataAddr_--;
+    }
     if (!glitched)
       dataForSelGlitch_ = fetchData_[1] = vramRead(tileDataAddr_);
     if (lastTileset_ && tileSelGlitch_)
       dataForSelGlitch_ = vramRead(tileDataAddr_);
+    else if (revD)
+      dataForSelGlitch_ = vramRead(1);
     if (wxTriggered_)
       windowTileX_ = (uint8_t)((windowTileX_ + 1) & 0x1F);
     [[fallthrough]];
@@ -749,6 +789,7 @@ void PPU::LCDturn_ON() {
   wxTriggered_ = false;
   wyTriggered_ = false;
   objAbort_ = false;
+  blankFrame_ = true;
 }
 
 bool PPU::consumeFrameReady() {
@@ -868,6 +909,9 @@ void PPU::write(uint16_t addr, uint8_t val) {//controls and writes
 }
 
 void PPU::state(StateStream &s) {
+  s.io(spriteBlocked_);
+  s.io(fetcherY_);
+  s.io(blankFrame_);
   s.io(regs_.lcdc);
   s.io(regs_.stat);
   s.io(regs_.scy);

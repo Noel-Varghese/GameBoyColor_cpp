@@ -62,6 +62,8 @@ public:
   bool step();
   void state(StateStream &s);
   bool is_halted();
+  bool is_stopped() const { return stopped; }
+  bool is_locked() const { return locked; }
   const CPU_registers &regs() const { return registers; }
 
   //registers
@@ -401,6 +403,7 @@ private:
   int32_t speedPause = 0;
   bool HaltBug = false;
   bool stopped = false;
+  bool locked = false;
   bool justHalted = false;
   int pendingClocks = 0;
 };

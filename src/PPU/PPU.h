@@ -60,6 +60,7 @@ namespace ppu {
     uint8_t statMode() const { return (uint8_t)(statBits_ & 3); }
     void state(StateStream &s);
     void OAM_bug(int kind, uint8_t *oam);
+    void dmaChanged(bool finished);
 
     void setTileSelGlitch(bool on) { tileSelGlitch_ = on; }
     void setWxJustChanged(bool on) { wxJustChanged_ = on; }
@@ -87,6 +88,7 @@ namespace ppu {
     void LCDturn_ON();
 
     void addObject(int index);
+    bool lateRevision() const;
     void fetcherStep();
     void updateWxGlitch();
     void renderPixel();
@@ -95,8 +97,9 @@ namespace ppu {
     uint8_t objectMatchX() const;
     uint16_t objectLineAddress(uint8_t y, uint8_t tile, uint8_t flags) const;
     uint8_t vramRead(uint16_t addr) const;
+    void syncDma();
     uint8_t oamRead(uint8_t addr) const;
-    uint8_t tileSelData(bool &use);
+    uint8_t tileSelData(bool &use, bool &revD);
 
     // color helpers
     static uint32_t DMG_color(uint8_t palette, int color);
@@ -111,6 +114,10 @@ namespace ppu {
     int state_ = 0;
     int wait_ = 0;
     int budget_ = 0;
+    int fed_ = 0;
+    uint8_t fetcherY_ = 0;
+    bool blankFrame_ = false;
+    bool spriteBlocked_ = false;
     int cyclesForLine_ = 0;
     uint8_t currentLine_ = 0;
     uint8_t statBits_ = 0;

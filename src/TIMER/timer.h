@@ -10,11 +10,13 @@ public:
 
   void init(); // to initialize timer state
   void set_sgb_boot_div(int headerOnes);
-  void hold_div(uint8_t clocks);
+  void hold_div(uint8_t audible, uint8_t silent);
   void tick(uint8_t cycles);              // CPU cycles
   uint8_t read(uint16_t address);         // return timer registers value
   void write(uint16_t address, uint8_t val); // handle CPU writes
   void state(StateStream &s);
+  uint16_t div() const { return div_counter; }
+  bool writing_div() const { return writingDiv; }
 
 private:
   void increment_TIMA();
@@ -27,4 +29,8 @@ private:
   uint8_t reload_CountDown = 0;
   bool reloadedThisTick = false;
   uint8_t divHold = 0;
+  uint8_t divSilent = 0;
+  uint8_t apuPhase = 0;
+  bool writingDiv = false;
+  void clock_apu();
 };

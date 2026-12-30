@@ -100,6 +100,7 @@ void GameBoyColor::advance(uint8_t clocks) {
         bus.toggle_speed();
     }
   }
+  apu.begin_step();
   timer.tick(clocks);
   if (speed_freeze) {
     if (speed_freeze >= clocks) {
@@ -115,10 +116,26 @@ void GameBoyColor::advance(uint8_t clocks) {
   half_dot &= 1;
   frame_cycle += dots;
   total_dots += dots;
+  bus.decay_data_bus(halves);
+  dma_paid = 0;
   ppu.tick(halves);
-  bus.DMA_tick(clocks);
+  if (clocks > dma_paid && !cpu.is_stopped())
+    bus.DMA_tick((uint8_t)(clocks - dma_paid));
   cart.tick(dots);
   apu.tick(dots);
+}
+
+void GameBoyColor::catch_up_dma(uint32_t halfDots) {
+  const uint32_t clocks = bus.double_speed() ? halfDots : halfDots / 2;
+  if (clocks > dma_paid && !cpu.is_stopped()) {
+    bus.DMA_tick((uint8_t)(clocks - dma_paid));
+    dma_paid = (uint8_t)clocks;
+  }
+}
+
+bool GameBoyColor::dma_blocks_sprites(uint32_t halfDots) {
+  const uint32_t clocks = bus.double_speed() ? halfDots : halfDots / 2;
+  return bus.DMA_blocks_sprites(clocks > dma_paid ? clocks - dma_paid : 0);
 }
 
 void GameBoyColor::state(StateStream &s) {

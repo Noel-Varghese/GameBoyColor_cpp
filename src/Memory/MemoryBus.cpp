@@ -71,6 +71,13 @@ void MemoryBus::init(Cartridge* c, bool CGB){
   hdma_IsActive = false;
   hdma_copying = false;
   hdma_allowOnWake = false;
+  hdma_running = false;
+  data_bus = 0xFF;
+  data_bus_hold = 0;
+  hdma_conflict = 0xFFFF;
+  dma_vram_addr = 0;
+  dma_vram_conflict = false;
+  memset(EXTRA_OAM, 0, sizeof(EXTRA_OAM));
   DMA_dest = kDmaIdle;
   DMA_src = 0;
   DMA_clk_acc = 0;
@@ -239,6 +246,7 @@ void MemoryBus::DMA_tick(uint8_t clock) {
     cycles -= 4;
     if (DMA_dest >= 0xA0) {
       DMA_dest++;
+      gb.ppu.dmaChanged(true);
       break;
     }
     uint16_t from = DMA_src;
@@ -246,8 +254,90 @@ void MemoryBus::DMA_tick(uint8_t clock) {
       from = (uint16_t)(from & ~0x2000);
     OAM[DMA_dest++] = (hw_CGB && DMA_src >= 0xE000) ? 0xFF : DMA_read(from);
     DMA_src++;
+    dma_vram_conflict = false;
   }
   DMA_clk_acc = (uint8_t)cycles;
+}
+
+uint8_t MemoryBus::read_oam(uint8_t a) const {
+  if (a < 0xA0)
+    return OAM[a];
+  const HwModel id = gb.model().id;
+  if (!hw_CGB)
+    return 0x00;
+  if (id == HwModel::CGBE)
+    return (uint8_t)((a & 0xF0) | (a >> 4));
+  if (id == HwModel::CGBD) {
+    if (a >= 0xC0)
+      a |= 0xF0;
+  } else {
+    a &= (uint8_t)~0x18;
+  }
+  return EXTRA_OAM[a - 0xA0];
+}
+
+void MemoryBus::write_oam(uint8_t a, uint8_t v) {
+  if (a < 0xA0) {
+    OAM[a] = v;
+    return;
+  }
+  const HwModel id = gb.model().id;
+  if (!hw_CGB || id == HwModel::CGBE)
+    return;
+  if (id == HwModel::CGBD) {
+    if (a >= 0xC0)
+      a |= 0xF0;
+  } else {
+    a &= (uint8_t)~0x18;
+  }
+  EXTRA_OAM[a - 0xA0] = v;
+}
+
+uint8_t MemoryBus::ppu_oam(uint8_t addr) {
+  if (DMA_dest > 0 && DMA_dest <= 0xA0) {
+    if (hdma_running)
+      return read_oam((uint8_t)((hdma_source & ~1) | (addr & 1)));
+    if (DMA_dest != 0xA0)
+      return OAM[(DMA_dest & ~1) | (addr & 1)];
+  }
+  return read_oam(addr);
+}
+
+uint8_t MemoryBus::ppu_vram(uint16_t addr) {
+  if (hdma_running) {
+    hdma_conflict = addr;
+    return 0;
+  }
+  if (DMA_dest > 0 && DMA_dest <= 0xA0 && (DMA_src & 0xE000) == 0x8000) {
+    const bool idle = gb.cpu.is_halted();
+    const int offset = idle ? 0 : 1;
+    if (hw_CGB) {
+      if (dma_vram_conflict) {
+        addr = (uint16_t)((dma_vram_addr & 0x1FFF) | (addr & 0x2000));
+      } else if (DMA_clk_acc && !idle) {
+        addr = (uint16_t)((addr & 0x2000) | ((DMA_src - offset) & 0x1FFF));
+      } else {
+        addr &= (uint16_t)(0x2000 | ((DMA_src - offset) & 0x1FFF));
+        dma_vram_addr = addr;
+        dma_vram_conflict = !idle;
+      }
+    } else {
+      addr |= (uint16_t)((DMA_src - offset) & 0x1FFF);
+    }
+    const int slot = DMA_dest - offset;
+    if (slot >= 0 && slot < 0xA0)
+      OAM[slot] = VRAM[VRAM_BANK][addr & 0x1FFF];
+  }
+  return VRAM[(addr >> 13) & 1][addr & 0x1FFF];
+}
+
+bool MemoryBus::DMA_blocks_sprites(uint32_t clocksAhead) const {
+  if (DMA_dest == kDmaIdle)
+    return false;
+  uint8_t at = DMA_dest;
+  for (uint32_t steps = (DMA_clk_acc + clocksAhead) / 4; steps && at != kDmaIdle; steps--)
+    at++;
+  return at != kDmaIdle && (DMA_restarting || (at != 0 && at != 0xFF));
 }
 
 bool MemoryBus::dma_active() { return DMA_dest != kDmaIdle; }
@@ -279,14 +369,30 @@ void MemoryBus::hdma_wake() {
 void MemoryBus::hdma_run() {
   const bool fast = double_speed();
   const uint8_t step = fast ? 4 : 2;
+  hdma_conflict = 0xFFFF;
+  const int bank = VRAM_BANK;
+  hdma_running = true;
   gb.advance(step);
   while (hdma_copying) {
-    uint8_t byte = 0xFF;
+    uint8_t byte = data_bus;
+    hdma_conflict = 0xFFFF;
     if (hdma_source < 0x8000 || (hdma_source >= 0xA000 && hdma_source < 0xE000))
       byte = read(hdma_source);
+    if (dma_active() && (DMA_clk_acc == 2 || fast))
+      write_oam((uint8_t)hdma_source, byte);
     hdma_source++;
     gb.advance(step);
-    VRAM[VRAM_BANK][hdma_destination & 0x1FFF] = byte;
+    if (hdma_conflict == 0xFFFF) {
+      const uint16_t at = hdma_destination & 0x1FFF;
+      VRAM[bank][at] = byte;
+      if (!gb.ppu.VRAM_writable())
+        VRAM[bank ^ 1][at] = byte;
+    } else if (gb.model().id == HwModel::CGBE || fast) {
+      const uint16_t at = hdma_destination & hdma_conflict & 0x1FFF;
+      VRAM[bank][at] = byte;
+      if (!gb.ppu.VRAM_writable())
+        VRAM[bank ^ 1][at] = byte;
+    }
     hdma_destination++;
     if ((hdma_destination & 0x0F) == 0) {
       if (--hdma_remains == 0 || hdma_destination == 0) {
@@ -297,6 +403,7 @@ void MemoryBus::hdma_run() {
       }
     }
   }
+  hdma_running = false;
   if (!fast)
     gb.advance(2);
 }
@@ -372,6 +479,7 @@ void MemoryBus::IO_write(uint16_t addr, uint8_t val) {
   case 0xFF46://starts the OAM_dma
     IO[0x46] = val;
     OAM_dma(val);
+    gb.ppu.dmaChanged(false);
     return;
   case 0xFF50:
     IO[0x50] = val;
@@ -399,7 +507,9 @@ void MemoryBus::IO_write(uint16_t addr, uint8_t val) {
     VRAM_BANK = val & 0x01;
     return;
   case 0xFF51:
-    hdma_source = (uint16_t)((hdma_source & 0x00FF) | (val << 8));
+    hdma_source = (uint16_t)((hdma_source & 0x00F0) | (val << 8));
+    if (hdma_source >= 0xE000)
+      hdma_source |= 0xF000;
     return;
   case 0xFF52:
     hdma_source = (uint16_t)((hdma_source & 0xFF00) | (val & 0xF0));
@@ -446,7 +556,70 @@ void MemoryBus::IO_write(uint16_t addr, uint8_t val) {
   IO[addr - 0xFF00] = val;
 }
 
+int MemoryBus::bus_of(uint16_t a) const {
+  if (a < 0x8000)
+    return 0;
+  if (a < 0xA000)
+    return 2;
+  if (a < 0xC000)
+    return 0;
+  return hw_CGB ? 1 : 0;
+}
+
+bool MemoryBus::DMA_owns(uint16_t a) const {
+  if (DMA_dest == kDmaIdle || a >= 0xFE00 || hdma_running)
+    return false;
+  if (DMA_dest == 0xFF || DMA_dest == 0x00)
+    return false;
+  if (hw_CGB) {
+    if (a >= 0xC000)
+      return bus_of(DMA_src) != 2;
+    if (DMA_src >= 0xE000)
+      return bus_of(a) != 2;
+  }
+  return bus_of(a) == bus_of(DMA_src);
+}
+
+void MemoryBus::drive_data_bus(uint16_t a, uint8_t v) {
+  if (bus_of(a) == 0 && a < 0xFF00) {
+    data_bus = v;
+    data_bus_hold = 12;
+  }
+}
+
+void MemoryBus::decay_data_bus(uint32_t halfDots) {
+  if (!data_bus_hold)
+    return;
+  if (data_bus_hold <= halfDots) {
+    data_bus_hold = 0;
+    data_bus = 0xFF;
+  } else {
+    data_bus_hold = (uint8_t)(data_bus_hold - halfDots);
+  }
+}
+
 uint8_t MemoryBus::read(uint16_t address){
+  if (DMA_owns(address)) {
+    const uint16_t from = (uint16_t)(DMA_src - 1);
+    const int slot = DMA_dest - 1;
+    const bool fromVram = bus_of(from) == 2;
+    const bool fromWram = from >= 0xC000 && (from < 0xE000 || !hw_CGB);
+    if (hw_CGB && address >= 0xC000 && !fromWram)
+      return WRAM[(from & 0x1000) ? WRAM_BANK : 0][address & 0x0FFF];
+    if (slot >= 0 && slot < 0xA0) {
+      const uint8_t value = OAM[slot];
+      if (hw_CGB && fromVram)
+        OAM[slot] = 0;
+      drive_data_bus(address, value);
+      return value;
+    }
+  }
+  const uint8_t value = load(address);
+  drive_data_bus(address, value);
+  return value;
+}
+
+uint8_t MemoryBus::load(uint16_t address){
   if(address < 0x8000) return ROM_read(address);
   switch(address >> 12){
   case 0x8: case 0x9: return gb.ppu.VRAM_accessible() ? VRAM[VRAM_BANK][address & 0x1FFF] : 0xFF;
@@ -456,8 +629,7 @@ uint8_t MemoryBus::read(uint16_t address){
   case 0xE: return WRAM[0][address & 0x0FFF];
   }
   if(address < 0xFE00) return WRAM[WRAM_BANK][address & 0x0FFF];
-  if(address < 0xFEA0) return (gb.ppu.OAM_accessible() && !DMA_blocks_OAM()) ? OAM[address - 0xFE00] : 0xFF;
-  if(address < 0xFF00) return 0xFF;
+  if(address < 0xFF00) return (gb.ppu.OAM_accessible() && !DMA_blocks_OAM()) ? read_oam((uint8_t)address) : 0xFF;
   if(address < 0xFF80) return IO_read(address);
   if(address < 0xFFFF) return HRAM[address - 0xFF80];
   return IE_REGISTER;
@@ -471,6 +643,38 @@ const uint8_t* MemoryBus::obj_palette(){ return OBJECT_pallete; }
 const std::string& MemoryBus::serial_text(){ return serial_log; }
 
 void MemoryBus::write(uint16_t addr, uint8_t val){
+  drive_data_bus(addr, val);
+  if (DMA_owns(addr)) {
+    const uint16_t from = (uint16_t)(DMA_src - 1);
+    const int slot = DMA_dest - 1;
+    const bool fromVram = bus_of(from) == 2;
+    const bool fromWram = from >= 0xC000 && (from < 0xE000 || !hw_CGB);
+    if (slot >= 0 && slot < 0xA0) {
+      if (hw_CGB && addr >= 0xC000) {
+        if (!fromWram)
+          WRAM[(from & 0x1000) ? WRAM_BANK : 0][addr & 0x0FFF] = val;
+        return;
+      }
+      if (!hw_CGB && fromVram) {
+        OAM[slot] = val;
+        store(from, val);
+        return;
+      }
+      if (fromVram)
+        OAM[slot] = 0;
+      else if (!hw_CGB && fromWram)
+        OAM[slot] &= val;
+      else
+        OAM[slot] = val;
+      if (gb.model().id != HwModel::CGBE || addr >= 0xA000)
+        return;
+      addr = from;
+    }
+  }
+  store(addr, val);
+}
+
+void MemoryBus::store(uint16_t addr, uint8_t val){
   if(addr < 0x8000){
     if(cart) cart->write(addr, val);
     return;
@@ -486,11 +690,10 @@ void MemoryBus::write(uint16_t addr, uint8_t val){
     WRAM[WRAM_BANK][addr & 0x0FFF] = val;
     return;
   }
-  if(addr < 0xFEA0){
-    if(gb.ppu.OAM_writable() && !DMA_blocks_OAM())OAM[addr - 0xFE00] = val;
+  if(addr < 0xFF00){
+    if(gb.ppu.OAM_writable() && !dma_active()) write_oam((uint8_t)addr, val);
     return;
   }
-  if(addr < 0xFF00) return;
   if(addr < 0xFF80){
     IO_write(addr, val);
     return;
@@ -556,4 +759,9 @@ void MemoryBus::state(StateStream &s) {
   s.io(hdma_IsActive);
   s.io(hdma_copying);
   s.io(hdma_allowOnWake);
+  s.io(data_bus);
+  s.io(data_bus_hold, 0, 12);
+  s.io(dma_vram_addr);
+  s.io(dma_vram_conflict);
+  s.io(EXTRA_OAM);
 }

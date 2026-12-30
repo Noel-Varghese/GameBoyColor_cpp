@@ -33,6 +33,10 @@ public:
   void hdma_wake();
   bool dma_active();
   int dma_position();
+  bool DMA_blocks_OAM();
+  bool DMA_blocks_sprites(uint32_t clocksAhead) const;
+  uint8_t ppu_vram(uint16_t addr);
+  uint8_t ppu_oam(uint8_t addr);
 
   const uint8_t *vram(int bank);
   const uint8_t *oam();
@@ -44,6 +48,7 @@ public:
 
   bool double_speed();
   void DMA_tick(uint8_t clock);
+  void decay_data_bus(uint32_t halfDots);
   uint16_t serial_clock_bit();
   void set_serial_clock(bool high);
   void serial_edge();
@@ -58,7 +63,13 @@ private:
   void OAM_dma(uint8_t high);
   uint8_t ROM_read(uint16_t a);
   uint8_t DMA_read(uint16_t a);
-  bool DMA_blocks_OAM();
+  bool DMA_owns(uint16_t a) const;
+  int bus_of(uint16_t a) const;
+  void drive_data_bus(uint16_t a, uint8_t v);
+  void store(uint16_t a, uint8_t v);
+  uint8_t load(uint16_t a);
+  uint8_t read_oam(uint8_t a) const;
+  void write_oam(uint8_t a, uint8_t v);
   void serial_finish();
   void serial_strt();
 
@@ -113,6 +124,13 @@ private:
   bool hdma_IsActive = false;//checks if transfer is active or not  (HBlank mode)
   bool hdma_copying = false;
   bool hdma_allowOnWake = false;
+  bool hdma_running = false;
+  uint8_t data_bus = 0xFF;
+  uint8_t data_bus_hold = 0;
+  uint16_t hdma_conflict = 0xFFFF;
+  uint16_t dma_vram_addr = 0;
+  bool dma_vram_conflict = false;
+  uint8_t EXTRA_OAM[0x60]{};
 
   //helps communicate serial output from the emulator
   //basically used for the Blargg test

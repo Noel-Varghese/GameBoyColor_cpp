@@ -128,11 +128,13 @@ void CPU::mem_write(uint16_t address, uint8_t value) {
     pendingClocks = 5;
     break;
   }
-  case Conflict::PaletteCgb:
-    cpu_run(pendingClocks - 1);
+  case Conflict::PaletteCgb: {
+    const int late = gb.model().id >= HwModel::CGBD ? 2 : 1;
+    cpu_run(pendingClocks - late);
     gb.bus.write(address, value);
-    pendingClocks = 5;
+    pendingClocks = 4 + late;
     break;
+  }
   case Conflict::LcdcDmg: {
     uint8_t old = gb.bus.read(address);
     cpu_run(pendingClocks - 2);
