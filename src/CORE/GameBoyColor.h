@@ -1,28 +1,43 @@
+//Instead of owning, independent hardware the struct enables or helps me create multiple instances of the game boy 
+//allows multiple LearnBoy instances to exist independently
 #pragma once
-#include "../APU/APU.h"
-#include "../CPU/CPU.h"
-#include "../Cartridge/Cartridge.h"
-#include "../CheatEngine/CheatManager.h"
-#include "../JOYPAD/JOYPAD.h"
-#include "../MODEL/Model.h"
-#include "../Memory/MemoryBus.h"
-#include "../PPU/PPU.h"
-#include "../TIMER/timer.h"
+#include "../APU/APU.h"//audio
+#include "../CPU/CPU.h"//processor
+#include "../Cartridge/Cartridge.h"//The ROMS
+#include "../CheatEngine/CheatManager.h"//Cheats
+#include "../JOYPAD/JOYPAD.h"//control
+#include "../MODEL/Model.h"//Hardware model profiles
+#include "../Memory/MemoryBus.h"//MemoryBus
+#include "../PPU/PPU.h"//Picture processing unit
+#include "../TIMER/timer.h"//Hardware time
 #include <cstdint>
 #include <string>
 
+//forward declarations
+//tells the compiler that these classes exist but their definitions exists elsewhere
 class SaveStore;
 class StateStream;
 
 struct GameBoyColor {
-  static constexpr uint32_t kDotsPerFrame = 70224;
+/*
+Standard Gameboy timing 456 * 154 = 70224
+    where 456 is dots per scanline
+    154 is scanlines per frames
+*/
+  static constexpr uint32_t kDotsPerFrame = 70224;//frame timing constant
 
   GameBoyColor();
+//explicitly disabled copying
   GameBoyColor(const GameBoyColor &) = delete;
+/*
+disables copying, done so that the instances are indpendent, 
+preventing refrence problems and ownership
+*/
   GameBoyColor &operator=(const GameBoyColor &) = delete;
 
-  bool force_dmg = false;
-  bool model_forced = false;
+//configuration variables
+  bool force_dmg = false;//forces emu to use DMG hardware
+  bool model_forced = false;//Indicates that a model selection override is active
   HwModel forced_model = HwModel::DMG;
   bool load_cheats = true;
   SaveStore *saves = nullptr;
