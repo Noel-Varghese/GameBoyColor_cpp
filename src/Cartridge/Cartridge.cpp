@@ -86,8 +86,11 @@ static bool WriteFileAtomic(const std::string &path,
     if (f.fail())
       ok = false;
   }
-  if (ok && std::rename(temp.c_str(), path.c_str()) != 0)
-    ok = false;
+  if (ok) {
+    std::error_code ec;
+    std::filesystem::rename(temp, path, ec);
+    ok = !ec;
+  }
   if (!ok)
     std::remove(temp.c_str());
   return ok;

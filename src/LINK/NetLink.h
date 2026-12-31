@@ -1,5 +1,6 @@
 #pragma once
 #include "SerialPeer.h"
+#include "../../PLATFORM/Net.h"
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -25,7 +26,7 @@ public:
   State state() const { return state_; }
   const std::string &friend_name() const { return name_; }
   const std::string &problem() const { return problem_; }
-  bool bluetooth_ready() const { return listen_bt_ >= 0; }
+  bool bluetooth_ready() const { return listen_bt_ != platform::kNoSocket; }
   std::string take_event();
   static std::vector<std::string> addresses();
   static std::vector<std::string> bluetooth_addresses();
@@ -37,16 +38,16 @@ public:
 private:
   using Clock = std::chrono::steady_clock;
 
-  void adopt(int fd);
+  void adopt(platform::Socket socket);
   void pump();
   void handle(uint8_t kind, uint8_t seq, uint8_t value);
   void answer(MemoryBus &bus, uint64_t dots);
   void put(uint8_t kind, uint8_t seq, uint8_t value);
 
   State state_ = State::Off;
-  int fd_ = -1;
-  int listen_tcp_ = -1;
-  int listen_bt_ = -1;
+  platform::Socket fd_ = platform::kNoSocket;
+  platform::Socket listen_tcp_ = platform::kNoSocket;
+  platform::Socket listen_bt_ = platform::kNoSocket;
   bool tcp_ = true;
   std::string name_, problem_, event_;
   std::vector<uint8_t> in_;
@@ -62,4 +63,10 @@ private:
   uint8_t ask_seq_ = 0;
   uint8_t ask_value_ = 0xFF;
   uint64_t ask_dots_ = 0;
+
+  uint64_t now_ = 0;
+  uint64_t mark_ = 0;
+  uint64_t gap_ = 0;
+  uint64_t ask_gap_ = 0;
+  Clock::time_point moved_{};
 };

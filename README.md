@@ -63,7 +63,12 @@ src/        the emulator itself, shared by every platform
   ROM/        test ROMs (not in git, bring your own)
 tests/      the automated test runner (run.py, runner.cpp, baseline.txt)
 GUI/        Dear ImGui
-PLATFORM/   per-OS bits: Linux, Window, MacOS, IOS, Android
+PLATFORM/   per-OS bits
+  Net.h, System.h   what the emulator asks of the operating system
+  Linux/      sockets and Bluetooth, app launcher, .deb and .rpm
+  Window/     Winsock, icon, .zip and installer
+  MacOS/, IOS/, Android/   empty for now
+licenses/   font license texts
 ```
 
 The emulator code lives in `src/`. Anything that only matters for one operating system goes in `PLATFORM/`, so the core stays clean.
@@ -99,7 +104,15 @@ Every phase ends with a test checkpoint before I move on (see `GBC_Emulator_Road
 
 ## Building
 
-Right now it's a plain shell script. CMake is planned, but not yet.
+There are two ways: `build.sh` for quick work on Linux, and CMake for Windows and for packages.
+
+Both need the Dear ImGui submodule:
+
+```bash
+git submodule update --init GUI/imgui
+```
+
+### Quick build (Linux)
 
 You need a C++17 compiler and SDL3. On Fedora:
 
@@ -123,6 +136,40 @@ The binary lands in the repo root as `learnboy`:
 ```
 
 The build also copies four fonts into `assets/fonts/`. Keep that folder next to the program if you move it.
+
+### CMake
+
+```bash
+cmake -S . -B build
+cmake --build build --parallel
+./build/learnboy
+```
+
+It uses your installed SDL3. If there is none, it downloads SDL 3.2.0 from GitHub and builds it into the program, which needs `git`, internet and SDL's [Linux development packages](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md). Force that with `-DLEARNBOY_BUNDLE_SDL=ON`.
+
+### Packages
+
+Run these on Linux. The results land in `dist/`, with SDL built in.
+
+| You want | Run | You get |
+|---|---|---|
+| Linux packages | `PLATFORM/Linux/package.sh` | `.deb`, and `.rpm` if `rpmbuild` is installed |
+| Windows | `PLATFORM/Window/package.sh` | `.zip`, and an installer `.exe` if `makensis` is installed |
+
+On Ubuntu, this installs everything both scripts need:
+
+```bash
+sudo apt install cmake g++ git rpm mingw-w64 nsis libasound2-dev libpulse-dev libpipewire-0.3-dev \
+  libwayland-dev libxkbcommon-dev wayland-protocols libdecor-0-dev libdbus-1-dev libibus-1.0-dev \
+  libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+  libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libjack-dev libsndio-dev
+```
+
+If the audio packages are missing, the build still works but has no sound. The scripts were only tried on Ubuntu.
+
+A package runs on Linux that is as new as the machine that built it, or newer. Built on Ubuntu 24.04, that means Ubuntu 24.04+, Debian 13+ or Fedora 39+.
+
+Install with `sudo apt install ./learnboy_0.1.0_amd64.deb` or `sudo dnf install ./learnboy-0.1.0-1.x86_64.rpm`. On first start the game list is empty: press **File location** and pick your ROM folder.
 
 ## Settings
 
@@ -202,7 +249,8 @@ From a terminal:
 - A network link joins 2 players. Linked state holds up to 4 games in one window.
 - The port is TCP 8765. It is open only while you host and takes one friend. If **Join** fails, check the host's firewall.
 - The game waits for every byte, so a weak connection makes trading slower.
-- Network link does not work on Windows yet.
+- On Windows the network link works, but Bluetooth does not.
+- Both players need the same version of LearnBoy.
 - The same game twice in linked state gives player 2 a separate, empty save. Use **File > Import save** to fill it.
 
 ## Testing

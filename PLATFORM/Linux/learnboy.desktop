@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LearnBoy
+Comment=Game Boy and Game Boy Color emulator
+Exec=learnboy %f
+Icon=learnboy
+Terminal=false
+Categories=Game;Emulator;
+MimeType=application/x-gameboy-rom;application/x-gameboy-color-rom;
+Keywords=emulator;gameboy;gbc;

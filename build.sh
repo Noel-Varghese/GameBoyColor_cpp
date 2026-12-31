@@ -41,7 +41,7 @@ for font in Roboto-Medium DroidSans Cousine-Regular Karla-Regular; do
   fi
 done
 
-mapfile -t SOURCES < <(find src -name '*.cpp')
+mapfile -t SOURCES < <(find src PLATFORM/Linux -name '*.cpp')
 
 if [ ${#SOURCES[@]} -eq 0 ]; then
   echo "no .cpp files found in src/"

@@ -52,7 +52,8 @@ void LinkWindow_draw(NetLink &net) {
       ImGui::Separator();
       ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
       ImGui::TextWrapped("Wi-Fi or hotspot: the host's IP address.");
-      ImGui::TextWrapped("Bluetooth: the host's Bluetooth address.");
+      if (platform::bluetooth_supported())
+        ImGui::TextWrapped("Bluetooth: the host's Bluetooth address.");
       ImGui::PopStyleColor();
       break;
     case NetLink::State::Hosting: {
@@ -65,7 +66,7 @@ void LinkWindow_draw(NetLink &net) {
           ImGui::BulletText("%s   (Bluetooth)", one.c_str());
       if (mine.empty())
         ImGui::TextWrapped("No network found. Join a Wi-Fi or hotspot first.");
-      if (!radio)
+      if (!radio && platform::bluetooth_supported())
         ImGui::TextWrapped("Bluetooth is off or not found.");
       if (ImGui::Button("Stop", ImVec2(wide, 0)))
         net.close();
