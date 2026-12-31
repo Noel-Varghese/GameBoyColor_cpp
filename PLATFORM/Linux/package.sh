@@ -12,6 +12,6 @@ if command -v rpmbuild >/dev/null 2>&1; then
 else
   echo "rpmbuild not found, so no .rpm (Fedora: sudo dnf install rpm-build, Ubuntu: sudo apt install rpm)"
 fi
-(cd build/linux-package && cpack -G "$generators" -B ../../dist)
-rm -rf dist/_CPack_Packages
-ls -l dist
+(cd build/linux-package && cpack -G "$generators" -B ../../PLATFORM/Linux/dist)
+rm -rf PLATFORM/Linux/dist/_CPack_Packages
+ls -l PLATFORM/Linux/dist

@@ -1,8 +1,19 @@
 # LearnBoy
 
-A Game Boy Color emulator I'm writing from scratch in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
+A Game Boy and Game Boy Color emulator I'm building in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
 
-> **Status:** work in progress, started in October 2026. The core runs real games, passes 6,699 of 7,179 automated test runs (110 of the 111 Mooneye ROMs among them), and passes `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. The link cable works in one window and over a network. Shaders are still ahead of me.
+> **Status:** work in progress, started in October 2026. It runs real games and passes **6,699 of 7,179 automated test runs (93.3%)**, including 110 of the 111 Mooneye ROMs, `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. The link cable works in one window and over a local network. Shaders and Android are still ahead of me.
+
+## Install
+
+Get the file for your system from [Releases](https://github.com/Noel-Varghese/GameBoyColor_cpp/releases).
+
+| System | Install | Remove |
+|---|---|---|
+| Fedora | `sudo dnf install ./learnboy-0.1.0-1.x86_64.rpm` | `sudo dnf remove learnboy` |
+| Ubuntu, Debian | `sudo apt install ./learnboy_0.1.0_amd64.deb` | `sudo apt remove learnboy` |
+
+On first start the game list is empty: press **File location** and pick your ROM folder. Bring your own legally obtained game dumps. Removing LearnBoy keeps your saves.
 
 ## What I'm aiming for
 
@@ -60,18 +71,16 @@ src/        the emulator itself, shared by every platform
   TIMER/      timers
   UI/         game picker, menus, cheats and the Sav tab
   Video/      window and screen
-  ROM/        test ROMs (not in git, bring your own)
-tests/      the automated test runner (run.py, runner.cpp, baseline.txt)
+  ROM/        ROMs (not in git, except links to two test ROM collections)
 GUI/        Dear ImGui
 PLATFORM/   per-OS bits
   Net.h, System.h   what the emulator asks of the operating system
   Linux/      sockets and Bluetooth, app launcher, .deb and .rpm
   Window/     Winsock, icon, .zip and installer
-  MacOS/, IOS/, Android/   empty for now
 licenses/   font license texts
 ```
 
-The emulator code lives in `src/`. Anything that only matters for one operating system goes in `PLATFORM/`, so the core stays clean.
+The emulator code lives in `src/`. Anything that only matters for one operating system goes in `PLATFORM/`, so the core stays clean. macOS, iOS and Android are not started yet.
 
 ## Roadmap
 
@@ -81,25 +90,28 @@ The emulator code lives in `src/`. Anything that only matters for one operating 
 - [x] 3. PPU (DMG first)
 - [x] 4. Joypad and frame pacing
 - [x] 5. Cartridge MBCs and save files
-- [ ] 6. CGB features (colour, banks, HDMA, double speed)
-- [ ] 7. APU (audio)
+- [x] 6. CGB features (colour, banks, HDMA, double speed)
+- [x] 7. APU (audio)
 - [x] 8. Save states and fast forward
 - [ ] 9. Shaders
 - [x] 10. Cheats menu
-- [ ] 11. Accurate serial port
+- [x] 11. Accurate serial port
 - [x] 12. Link layer and self-trade
 - [x] 13. TCP backend
 - [ ] 14. Relay server and rooms
-- [ ] 15. Bluetooth backend
-- [ ] 16. Final polish
+- [ ] 15. Bluetooth backend (written for Linux, not tested on real hardware)
+- [x] 16. CMake, Linux packages and Windows installer
+- [ ] 17. Android
+- [ ] 18. Final polish
 
-Every phase ends with a test checkpoint before I move on (see `GBC_Emulator_Roadmap.pdf`).
+Every phase ends with a test checkpoint before I move on.
 
 ## Tech stack
 
 - C++17
 - SDL3 for the window, input and audio
 - Dear ImGui for the UI (game picker, cheats menu, settings)
+- CMake and CPack for builds and packages
 - OpenGL for shaders (planned)
 
 ## Building
@@ -145,16 +157,30 @@ cmake --build build --parallel
 ./build/learnboy
 ```
 
-It uses your installed SDL3. If there is none, it downloads SDL 3.2.0 from GitHub and builds it into the program, which needs `git`, internet and SDL's [Linux development packages](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md). Force that with `-DLEARNBOY_BUNDLE_SDL=ON`.
+It uses your installed SDL3. If there is none, it downloads SDL 3.2.30 from GitHub and builds it into the program, which needs `git`, internet and SDL's [Linux development packages](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md). Force that with `-DLEARNBOY_BUNDLE_SDL=ON`.
 
 ### Packages
 
-Run these on Linux. The results land in `dist/`, with SDL built in.
+Run these on Linux. The results land in that platform's own `dist/` folder, with SDL built in.
 
 | You want | Run | You get |
 |---|---|---|
 | Linux packages | `PLATFORM/Linux/package.sh` | `.deb`, and `.rpm` if `rpmbuild` is installed |
-| Windows | `PLATFORM/Window/package.sh` | `.zip`, and an installer `.exe` if `makensis` is installed |
+| Windows | `PLATFORM/Window/package.sh` | `.zip`, and an installer `.exe` (adds a desktop shortcut) if `makensis` is installed |
+
+On Fedora, this installs what the Linux script needs:
+
+```bash
+sudo dnf install gcc gcc-c++ libstdc++-static git-core make cmake rpm-build \
+  alsa-lib-devel fribidi-devel pulseaudio-libs-devel pipewire-devel \
+  libX11-devel libXext-devel libXrandr-devel libXcursor-devel libXfixes-devel \
+  libXi-devel libXScrnSaver-devel libXtst-devel dbus-devel ibus-devel \
+  systemd-devel mesa-libGL-devel libxkbcommon-devel mesa-libGLES-devel \
+  mesa-libEGL-devel vulkan-devel wayland-devel wayland-protocols-devel \
+  libdrm-devel mesa-libgbm-devel libusb1-devel libdecor-devel \
+  pipewire-jack-audio-connection-kit-devel libthai-devel \
+  liburing-devel zlib-ng-compat-static
+```
 
 On Ubuntu, this installs everything both scripts need:
 
@@ -165,11 +191,11 @@ sudo apt install cmake g++ git rpm mingw-w64 nsis libasound2-dev libpulse-dev li
   libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libjack-dev libsndio-dev
 ```
 
-If the audio packages are missing, the build still works but has no sound. The scripts were only tried on Ubuntu.
+If the audio packages are missing, the build still works but has no sound. The Linux script was tried on Ubuntu 24.04 and Fedora, the Windows one on Ubuntu 24.04. The Windows build was tested with Wine, not on a real PC yet.
 
 A package runs on Linux that is as new as the machine that built it, or newer. Built on Ubuntu 24.04, that means Ubuntu 24.04+, Debian 13+ or Fedora 39+.
 
-Install with `sudo apt install ./learnboy_0.1.0_amd64.deb` or `sudo dnf install ./learnboy-0.1.0-1.x86_64.rpm`. On first start the game list is empty: press **File location** and pick your ROM folder.
+Build a `.deb` for release on Ubuntu, because one built on Fedora may not start there.
 
 ## Settings
 
@@ -255,110 +281,110 @@ From a terminal:
 
 ## Testing
 
-One script runs every test ROM and tells you what broke.
+LearnBoy is checked against the test ROMs that emulator developers use. These small programs poke at one exact piece of hardware behaviour and report whether it matches a real console.
 
-```bash
-python3 tests/run.py
-```
+**Result: 6,699 of 7,179 runs pass (93.3%)**, last full run on 31 December 2026.
 
-It needs Python 3 and a C++17 compiler. It does not need SDL or a window. A full run takes about 4 minutes on 2 cores, and less with more.
+| Suite | Runs passed | What it checks | What still fails |
+|---|---|---|---|
+| Blargg | 16 / 16 | CPU instructions, timing, sound | |
+| Acid2 (`dmg-acid2`, `cgb-acid2`, `cgb-acid-hell`) | 4 / 4 | picture | |
+| rtc3test | 6 / 6 | cartridge clock | |
+| Link | 4 / 4 | link cable and network link (my own test) | |
+| Mooneye | 503 / 504 | CPU, timers, DMA, PPU timing, cartridges | one Game Boy Pocket "madness" test |
+| Mooneye (wilbertpol) | 636 / 653 | more PPU and timer timing | CGB `ly_lyc` and boot register tests |
+| SameSuite | 75 / 78 | sound, DMA, joypad | three sound edge cases |
+| GBMicrotest | 479 / 513 | tiny timing checks | many of the rest never report a result |
+| Gambatte | 4,837 / 5,225 | PPU, DMA, interrupts, sound | timing edges |
+| AGE | 65 / 78 | PPU, HALT, speed switching | palette and LCDC changes in the middle of a line |
+| Misc | 20 / 24 | Bully, Scribbltests, Strikethrough, TurtleTests, MBC3 Tester, little-things-gb | power-on RAM and timer values, two colour mismatches |
+| Mealybug Tearoom | 54 / 74 | registers changed while a line is drawn | the hardest of those changes |
+| **Total** | **6,699 / 7,179** | | |
 
-### What to use when
-
-| You want to... | Run |
-|---|---|
-| Check nothing broke, before a commit | `python3 tests/run.py` |
-| Check a CPU, timer or interrupt change | `python3 tests/run.py mooneye wilbertpol blargg gbmicrotest age` |
-| Check a PPU change | `python3 tests/run.py acid2 mealybug mooneye gbmicrotest age gambatte` |
-| Check a sound change | `python3 tests/run.py samesuite blargg gambatte` |
-| Check a DMA or HDMA change | `python3 tests/run.py mooneye samesuite gambatte` |
-| Check a cartridge, MBC or clock change | `python3 tests/run.py mooneye rtc3 misc` |
-| Check a joypad change | `python3 tests/run.py samesuite misc` |
-| Check a serial or link change | `python3 tests/run.py link` |
-| See why tests fail | add `--failures` |
-| Work on a few tests | `python3 tests/run.py gambatte --filter oamdma --failures` |
-| Look at one ROM's screen | `python3 tests/run.py --rom path/to/rom.gb --model dmg --screen out.ppm` |
-| Test the real program without a window | `./learnboy --test -r rom.gb` (Mooneye-style ROMs) |
-| Hunt a crash or bad memory access | `./build.sh debug`, then play |
-| Check sound quality, speed, menus, controls | play a game yourself, the tests can't judge these |
-
-After any change, run the full set once more. A fix in one area often moves timing in another.
-
-### The baseline
-
-`tests/baseline.txt` lists every test that passed last time. Each run compares against it:
-
-- `newly passing` is what you fixed.
-- `newly FAILING` and the `broke:` lines are what you broke. The script then exits with code 1.
-
-When you're happy with a change, save the new list:
-
-```bash
-python3 tests/run.py --update
-```
-
-### Where the ROMs go
-
-Put them in `src/ROM/`, one folder per suite, with the folder names used by the [game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 collection. Use `--roms FOLDER` if they are somewhere else. A suite whose ROMs are missing is skipped. The `link` suite needs none: the script makes its own two small ROMs.
-
-### How a test is judged
-
-| Suite | Passes when |
-|---|---|
-| `mooneye` | the ROM runs `LD B,B` with B C D E H L = 3 5 8 13 21 34 |
-| `wilbertpol` | same registers, but it ends on opcode `0xED` |
-| `blargg`, `acid2`, `mealybug`, `misc`, `rtc3` | the screen matches the PNG next to the ROM |
-| `age`, `samesuite` | the registers, or a PNG for some `age` ROMs |
-| `gbmicrotest` | address `FF82` holds `01` |
-| `gambatte` | after 15 frames, the hex digits, picture or sound/silence named by the file match |
-| `link` | two consoles swap 200 bytes without an error, over the cable and over a local network link |
-
-A few mealybug ROMs without a picture are judged by registers. For `rtc3` and `tellinglys` the script presses the buttons itself.
-
-One ROM can run on several console models, so "runs" is bigger than "ROMs". The models are `dmg0 dmg mgb sgb sgb2 cgb0 cgb cgbd cgbe`.
-
-### How it works
-
-`run.py` builds a small headless program, `tests/.build/runner`, from the emulator core plus `tests/runner.cpp`. The runner plays one ROM and prints the registers, a few memory bytes, whether there was sound, and the last picture. `run.py` judges that output.
-
-- The window, menus and `APU/APUOutput.cpp` (the SDL sound output) are left out. `runner.cpp` has stand-ins for the sound output functions, so a new one needs a stand-in there too.
-- A new folder under `src/` that the core needs goes in `CORE_DIRS` in `run.py`.
-- `--report results.tsv` writes one line per test, handy for comparing two runs.
+A run is one ROM on one console model, so there are more runs than ROMs. The models are `dmg0 dmg mgb sgb sgb2 cgb0 cgb cgbd cgbe`. Nearly all of the failing runs also fail in [SameBoy](https://github.com/LIJI32/SameBoy) when it goes through the same checks, so treat them as hard ones.
 
 **House rule:** the emulator never checks which ROM or test is running. If a test needs that to pass, it stays failing.
 
-### What still fails
+### How a test is judged
 
-| Suite | Runs passed | Mostly about |
+The emulator core runs without a window, plays one ROM, and the result is compared with what the test expects.
+
+| Suite | Passes when |
+|---|---|
+| Mooneye | the ROM runs `LD B,B` with B C D E H L = 3 5 8 13 21 34 |
+| Mooneye (wilbertpol) | same registers, but it ends on opcode `0xED` |
+| Blargg, Acid2, Mealybug, Misc, rtc3test | the screen matches the reference picture |
+| AGE, SameSuite | the registers match, or a picture for some AGE ROMs |
+| GBMicrotest | address `FF82` holds `01` |
+| Gambatte | after 15 frames, the digits, picture or sound named by the file match |
+| Link | two consoles swap 200 bytes without an error, over the cable and over a local network link |
+
+A few Mealybug ROMs without a picture are judged by registers.
+
+### Try one yourself
+
+The program has a test mode with no window, for Mooneye-style ROMs:
+
+```bash
+./learnboy --test -r path/to/test.gb
+./learnboy --test -r path/to/test.gb --model dmg
+```
+
+The ROMs come from the [game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0 collection. The script that runs all the suites is not in this repository at the moment.
+
+### Checked by hand
+
+- A full Pokémon Yellow trade, over the cable and over a network link, between Linux and Windows builds in both directions. Both games ran on one computer.
+- The Linux packages, installed and started on Ubuntu 24.04 (`.deb`) and Fedora (`.rpm`).
+- The Windows installer, shortcut and uninstaller, with Wine.
+
+Not tested yet: a real Windows PC, two separate computers, and Bluetooth hardware.
+
+## Credits and licences
+
+LearnBoy's own licence is not decided yet. The full third-party texts are in [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) and [`licenses/`](licenses/).
+
+### Code and fonts inside LearnBoy
+
+| Project | Used for | Licence |
 |---|---|---|
-| mooneye | 503 / 504 | one MGB "madness" test |
-| wilbertpol | 636 / 653 | CGB `ly_lyc` and boot register tests |
-| blargg | 16 / 16 | |
-| acid2 | 4 / 4 | |
-| mealybug | 54 / 74 | registers changed in the middle of a line |
-| age | 65 / 78 | mid-line palette and LCDC changes, speed switching |
-| samesuite | 75 / 78 | three sound edge cases |
-| gbmicrotest | 479 / 513 | many of the rest never report a result |
-| gambatte | 4837 / 5225 | PPU, DMA and interrupt timing edges |
-| rtc3 | 6 / 6 | |
-| link | 4 / 4 | |
-| misc | 20 / 24 | power-on RAM and timer values, two colour mismatches |
+| [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon | parts of the sound, PPU, memory, DMA, CPU, timer and joypad code follow it or are ported from it | Expat (MIT) |
+| [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut | menus and windows | MIT |
+| [stb](https://github.com/nothings/stb) by Sean Barrett (inside Dear ImGui) | font drawing, text boxes | MIT or public domain |
+| [ProggyClean](https://github.com/bluescan/proggyfonts) by Tristan Grimmer (inside Dear ImGui) | the pixel font | MIT |
+| [SDL 3](https://github.com/libsdl-org/SDL) by Sam Lantinga and contributors | window, sound, input, file dialogs | zlib |
+| [HIDAPI](https://github.com/libusb/hidapi) (inside SDL) | game controllers | BSD-style option |
+| yuv2rgb by Adrien Descamps (inside SDL) | image conversion | BSD 3-Clause |
+| Roboto, Droid Sans | fonts | Apache 2.0 |
+| Cousine, Karla | fonts | SIL Open Font License 1.1 |
 
-Nearly all of these also fail in [SameBoy](https://github.com/LIJI32/SameBoy) when it is run through the same checks, so treat them as hard ones.
+The packages also contain the GCC runtime libraries (GPL 3 with the GCC Runtime Library Exception), and the Windows ones contain the MinGW-w64 runtime.
+
+### Test ROMs
+
+These are used for testing only and are not part of LearnBoy or its packages. Each belongs to its author and has its own terms.
+
+| Tests | Author | Licence |
+|---|---|---|
+| [game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) (the collection), [AGE](https://github.com/c-sp/age-test-roms) | Christoph Sprenger (c-sp) | collection: MIT |
+| [Mooneye Test Suite](https://github.com/Gekkio/mooneye-test-suite) | Joonas Javanainen | MIT |
+| [Mooneye, wilbertpol fork](https://github.com/wilbertpol/mooneye-gb) | Joonas Javanainen and wilbertpol | see project |
+| [Gambatte](https://github.com/pokemon-speedrunning/gambatte-core) | sinamas | GPL 2 |
+| [Blargg's tests](https://github.com/retrio/gb-test-roms) | Shay Green | see project |
+| [dmg-acid2](https://github.com/mattcurrie/dmg-acid2), [cgb-acid2](https://github.com/mattcurrie/cgb-acid2), [cgb-acid-hell](https://github.com/mattcurrie/cgb-acid-hell), [Mealybug Tearoom](https://github.com/mattcurrie/mealybug-tearoom-tests) | Matt Currie | see project |
+| [SameSuite](https://github.com/LIJI32/SameSuite) | Lior Halphon | see project |
+| [GBMicrotest](https://github.com/aappleby/GBMicrotest) | aappleby | see project |
+| [rtc3test](https://github.com/aaaaaa123456789/rtc3test) | ax6 | see project |
+| [Bully](https://github.com/Hacktix/BullyGB), [Scribbltests](https://github.com/Hacktix/scribbltests), [Strikethrough](https://github.com/Hacktix/strikethrough.gb) | Hacktix | see project |
+| [MBC3 Tester](https://github.com/EricKirschenmann/MBC3-Tester-gb) | Eric Kirschenmann | see project |
+| [little-things-gb](https://github.com/pinobatch/little-things-gb) | Damian Yerrick | see project |
+| [TurtleTests](https://github.com/Powerlated/TurtleTests) | Brian Jia | see project |
+
+### References
+
+- [Pan Docs](https://gbdev.io/pandocs/), the main Game Boy technical reference
+- [gbdev.io](https://gbdev.io/), community resources
 
 ## Legal
 
-This project does not include any copyrighted ROMs or BIOS files. You need to supply your own legally obtained game dumps.
-
-## References
-
-- Bundled fonts, from Dear ImGui's `misc/fonts`: Roboto and Droid Sans (Apache 2.0), Cousine and Karla (SIL Open Font License 1.1)
-- [Pan Docs](https://gbdev.io/pandocs/) - the main Game Boy technical reference
-- [gbdev.io](https://gbdev.io/) - community resources and test ROMs
-- [Mooneye test suite](https://github.com/Gekkio/mooneye-test-suite) - accuracy tests
-- [age-test-roms](https://github.com/c-sp/age-test-roms) - more accuracy tests
-- [SameBoy](https://github.com/LIJI32/SameBoy) by Lior Halphon - my sound, PPU, DMA and CPU write timing follow it (Expat/MIT licence, see `THIRD_PARTY_LICENSES.md`)
-
-## License
-
-Not decided yet.
+LearnBoy is a hobby project and is not connected to Nintendo. Game Boy, Game Boy Color and Pokémon are trademarks of their owners. Use only games you legally own.

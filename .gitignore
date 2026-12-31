@@ -17,5 +17,6 @@ backup_before_patch_*/
 
 tests/.build/
 build/
-dist/
 __pycache__/
+patch.sh
+PLATFORM/*/dist/

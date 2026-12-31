@@ -12,6 +12,6 @@ if command -v makensis >/dev/null 2>&1; then
 else
   echo "makensis not found, so no installer (Fedora: sudo dnf install mingw32-nsis, Ubuntu: sudo apt install nsis)"
 fi
-(cd build/windows && cpack -G "$generators" -B ../../dist)
-rm -rf dist/_CPack_Packages
-ls -l dist
+(cd build/windows && cpack -G "$generators" -B ../../PLATFORM/Window/dist)
+rm -rf PLATFORM/Window/dist/_CPack_Packages
+ls -l PLATFORM/Window/dist

@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 option(LEARNBOY_BUNDLE_SDL "Download SDL3 and build it into the program" OFF)
-set(LEARNBOY_SDL_TAG release-3.2.0 CACHE STRING "SDL version to download")
+set(LEARNBOY_SDL_TAG release-3.2.30 CACHE STRING "SDL version to download")
 
 set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/GUI/imgui)
 if(NOT EXISTS ${IMGUI_DIR}/imgui.cpp)
