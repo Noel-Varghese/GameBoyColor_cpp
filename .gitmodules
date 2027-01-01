@@ -1,9 +1,3 @@
 [submodule "GUI/imgui"]
 	path = GUI/imgui
 	url = https://github.com/ocornut/imgui.git
-[submodule "src/ROM/gbc-testing-brutal/game-boy-test-roms"]
-	path = src/ROM/gbc-testing-brutal/game-boy-test-roms
-	url = https://github.com/c-sp/game-boy-test-roms.git
-[submodule "src/ROM/gbc-testing-brutal/gb-test-roms"]
-	path = src/ROM/gbc-testing-brutal/gb-test-roms
-	url = https://github.com/retrio/gb-test-roms.git

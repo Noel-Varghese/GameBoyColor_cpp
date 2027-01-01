@@ -76,7 +76,7 @@ src/        the emulator itself, shared by every platform
   TIMER/      timers
   UI/         game picker, menus, cheats and the Sav tab
   Video/      window and screen
-  ROM/        ROMs (not in git, except links to two test ROM collections)
+  ROM/        ROMs (not in git)
 GUI/        Dear ImGui
 PLATFORM/   per-OS bits
   Net.h, System.h   what the emulator asks of the operating system
