@@ -32,7 +32,9 @@ struct GameUIResult {
   bool link_add = false;
   bool link_next = false;
   bool link_close = false;
+  bool link_drop = false;
   int link_select = -1;
+  uint8_t touch = 0;
 };
 
 GameUIResult GameUI_frame(SDL_Window* win, const uint32_t* pixels, GameBoyColor& gb,

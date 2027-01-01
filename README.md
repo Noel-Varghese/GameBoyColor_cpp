@@ -2,7 +2,7 @@
 
 A Game Boy and Game Boy Color emulator I'm building in C++. The big goal: link-cable emulation over the internet, so you can trade and battle with friends without owning a cable (or, honestly, without owning a Game Boy).
 
-> **Status:** work in progress, started in October 2026. It runs real games and passes **6,699 of 7,179 automated test runs (93.3%)**, including 110 of the 111 Mooneye ROMs, `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. The link cable works in one window and over a local network. Shaders and Android are still ahead of me.
+> **Status:** work in progress, started in October 2026. It runs real games and passes **6,699 of 7,179 automated test runs (93.3%)**, including 110 of the 111 Mooneye ROMs, `dmg-acid2`, `cgb-acid2` and `cgb-acid-hell`. The link cable works in one window and over a local network. It runs on Linux, Windows and Android. Shaders are still ahead of me.
 
 ## Install
 
@@ -10,10 +10,14 @@ Get the file for your system from [Releases](https://github.com/Noel-Varghese/Ga
 
 | System | Install | Remove |
 |---|---|---|
-| Fedora | `sudo dnf install ./learnboy-0.1.0-1.x86_64.rpm` | `sudo dnf remove learnboy` |
-| Ubuntu, Debian | `sudo apt install ./learnboy_0.1.0_amd64.deb` | `sudo apt remove learnboy` |
+| Fedora | `sudo dnf install ./learnboy-0.2.5-1.x86_64.rpm` | `sudo dnf remove learnboy` |
+| Ubuntu, Debian | `sudo apt install ./learnboy_0.2.5_amd64.deb` | `sudo apt remove learnboy` |
+| Windows | run `LearnBoy-0.2.5-win64.exe` | Settings > Apps, then uninstall LearnBoy |
+| Android 7+ (64-bit ARM) | open the `.apk` on your phone | uninstall it like any app |
 
-On first start the game list is empty: press **File location** and pick your ROM folder. Bring your own legally obtained game dumps. Removing LearnBoy keeps your saves.
+On first start the game list is empty: press **File location** (on Android, **Add folder** or **Add files**) and pick your games. Bring your own legally obtained game dumps.
+
+Removing LearnBoy keeps your saves on Linux. On Windows the uninstaller asks. **On Android, uninstalling deletes them, so export them first.**
 
 ## What I'm aiming for
 
@@ -54,6 +58,7 @@ The link layer is one small interface with swappable backends. The emulator core
 ```
 src/        the emulator itself, shared by every platform
   APU/        audio
+  ARCHIVE/    reads games out of .zip and .7z files
   CORE/       GameBoyColor: one whole console in one object
   CPU/        the processor
   Cartridge/  ROM loading, mappers (MBC) and save files
@@ -77,10 +82,12 @@ PLATFORM/   per-OS bits
   Net.h, System.h   what the emulator asks of the operating system
   Linux/      sockets and Bluetooth, app launcher, .deb and .rpm
   Window/     Winsock, icon, .zip and installer
-licenses/   font license texts
+  Android/    the phone app (Gradle project, open it in Android Studio)
+third_party/   LZMA SDK, used to open .7z
+licenses/   font and LZMA SDK license texts
 ```
 
-The emulator code lives in `src/`. Anything that only matters for one operating system goes in `PLATFORM/`, so the core stays clean. macOS, iOS and Android are not started yet.
+The emulator code lives in `src/`. Anything that only matters for one operating system goes in `PLATFORM/`, so the core stays clean. macOS and iOS are not started yet.
 
 ## Roadmap
 
@@ -101,7 +108,7 @@ The emulator code lives in `src/`. Anything that only matters for one operating 
 - [ ] 14. Relay server and rooms
 - [ ] 15. Bluetooth backend (written for Linux, not tested on real hardware)
 - [x] 16. CMake, Linux packages and Windows installer
-- [ ] 17. Android
+- [x] 17. Android
 - [ ] 18. Final polish
 
 Every phase ends with a test checkpoint before I move on.
@@ -166,7 +173,7 @@ Run these on Linux. The results land in that platform's own `dist/` folder, with
 | You want | Run | You get |
 |---|---|---|
 | Linux packages | `PLATFORM/Linux/package.sh` | `.deb`, and `.rpm` if `rpmbuild` is installed |
-| Windows | `PLATFORM/Window/package.sh` | `.zip`, and an installer `.exe` (adds a desktop shortcut) if `makensis` is installed |
+| Windows | `PLATFORM/Window/package.sh` | `.zip`, and an installer `.exe` (adds a desktop shortcut; its uninstaller asks whether to keep your saves) if `makensis` is installed |
 
 On Fedora, this installs what the Linux script needs:
 
@@ -191,18 +198,34 @@ sudo apt install cmake g++ git rpm mingw-w64 nsis libasound2-dev libpulse-dev li
   libxtst-dev libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev libjack-dev libsndio-dev
 ```
 
-If the audio packages are missing, the build still works but has no sound. The Linux script was tried on Ubuntu 24.04 and Fedora, the Windows one on Ubuntu 24.04. The Windows build was tested with Wine, not on a real PC yet.
+If the audio packages are missing, the build still works but has no sound. The Linux script was tried on Ubuntu 24.04 and Fedora, the Windows one on Ubuntu 24.04. The Windows build was tested with Wine and on a real PC.
 
 A package runs on Linux that is as new as the machine that built it, or newer. Built on Ubuntu 24.04, that means Ubuntu 24.04+, Debian 13+ or Fedora 39+.
 
 Build a `.deb` for release on Ubuntu, because one built on Fedora may not start there.
+
+### Android
+
+1. Open `PLATFORM/Android` in Android Studio. In the SDK Manager, install the NDK and CMake.
+2. Let it sync. The first time, it downloads SDL.
+3. Press **Run** with your phone plugged in, or use **Build > Generate Signed App Bundle or APK** for an `.apk` to share.
+
+Keep your signing key safe and out of git: updates must be signed with the same key.
+
+## Games
+
+LearnBoy opens `.gb` and `.gbc` files, and also `.zip` and `.7z` files with a game inside. No unpacking needed.
+
+- If an archive holds several games, the first one by name opens.
+- Password-protected archives are not supported.
+- `.rar` is not supported.
 
 ## Settings
 
 Open the **Settings** tab, or **View > Settings** while a game is running. Changes are kept for next time.
 
 - **Font:** the classic pixel font, one of the bundled fonts, or your own `.ttf` / `.otf` with **Add a font**.
-- **Text size:** 12 to 28. Menus, buttons and windows grow with it, and it also follows your screen's scaling.
+- **Text size** (desktop): 12 to 28. Menus, buttons and windows grow with it, and it also follows your screen's scaling.
 - **Text and glow colour.**
 - **Brightness and volume** (also in the View menu).
 - **Controls:** click a box and press the key you want. Each button can have two keys. A key already in use swaps places.
@@ -215,6 +238,8 @@ Open the **Settings** tab, or **View > Settings** while a game is running. Chang
 | Start | Return |
 
 Fixed keys: `Tab` switches player in linked state, `F11` is fullscreen, `Esc` goes back.
+
+On Android you also get two button themes, button opacity, movable buttons, and a choice for linked games: one at a time with a swap button, or split screen. The keys above are for desktop.
 
 Only add fonts you trust. If one ever stops the app from opening, delete the `FONTS` folder in your data folder.
 
@@ -238,7 +263,9 @@ LearnBoy/
   settings.txt  font, colours, sound and keys
 ```
 
-**Renaming a ROM keeps your save.** A game is recognised by a hash of the ROM file, not by its name.
+A game's save reaches the disk within about a second of the game saving, so a crash or force quit doesn't lose it.
+
+**Renaming a ROM keeps your save.** A game is recognised by a hash of the game itself, not by its name. Zipping or unzipping it keeps the save too.
 
 - An old save next to a ROM (`a.sav` beside `a.gb`) is copied in the first time you run that ROM, so run it once before renaming it.
 - A patched or hacked ROM has a different hash, so it counts as a new game.
@@ -273,6 +300,9 @@ From a terminal:
 
 - **Back up your save first.** Games save before and after a trade. **File > Export save** makes a copy.
 - A network link joins 2 players. Linked state holds up to 4 games in one window.
+- **Tools > Linked state > Close this game** closes only the game you are on. **Close link** keeps that game and closes the others. On Android both are in the menu. Finish a trade before closing.
+- Don't quit near the end of a trade, before **Trade completed!**. As on real hardware, a Pokémon can be copied or lost.
+- If the other player quits, the game stays waiting for them. Use **Return to library** and open it again.
 - The port is TCP 8765. It is open only while you host and takes one friend. If **Join** fails, check the host's firewall.
 - The game waits for every byte, so a weak connection makes trading slower.
 - On Windows the network link works, but Bluetooth does not.
@@ -337,8 +367,9 @@ The ROMs come from the [game-boy-test-roms](https://github.com/c-sp/game-boy-tes
 - A full Pokémon Yellow trade, over the cable and over a network link, between Linux and Windows builds in both directions. Both games ran on one computer.
 - The Linux packages, installed and started on Ubuntu 24.04 (`.deb`) and Fedora (`.rpm`).
 - The Windows installer, shortcut and uninstaller, with Wine.
+- The Windows build on a real PC and the Android app on a real phone.
 
-Not tested yet: a real Windows PC, two separate computers, and Bluetooth hardware.
+Not tested yet: two separate computers, and Bluetooth hardware.
 
 ## Credits and licences
 
@@ -357,6 +388,7 @@ LearnBoy's own licence is not decided yet. The full third-party texts are in [`T
 | yuv2rgb by Adrien Descamps (inside SDL) | image conversion | BSD 3-Clause |
 | Roboto, Droid Sans | fonts | Apache 2.0 |
 | Cousine, Karla | fonts | SIL Open Font License 1.1 |
+| [LZMA SDK](https://www.7-zip.org/sdk.html) by Igor Pavlov | reads `.7z` files | public domain |
 
 The packages also contain the GCC runtime libraries (GPL 3 with the GCC Runtime Library Exception), and the Windows ones contain the MinGW-w64 runtime.
 

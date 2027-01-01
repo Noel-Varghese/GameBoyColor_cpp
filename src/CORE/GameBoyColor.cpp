@@ -65,6 +65,14 @@ bool GameBoyColor::load(const std::string &path, const std::string &save_path) {
   return true;
 }
 
+void GameBoyColor::unload() {
+  cart.Unload();
+  apu.shutdown();
+  rom_.clear();
+  state_.clear();
+  save_slot = 1;
+}
+
 bool GameBoyColor::step() {
   if (bus.link_waiting() && !bus.link_resume())
     return true;

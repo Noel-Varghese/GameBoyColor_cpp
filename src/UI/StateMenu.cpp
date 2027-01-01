@@ -5,6 +5,9 @@
 #include "../Video/Video.h"
 #include "../STATE/SaveState.h"
 #include "imgui.h"
+#ifdef LEARNBOY_MOBILE
+#include "../../PLATFORM/Mobile.h"
+#endif
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cmath>
@@ -242,6 +245,9 @@ void drawGrid(StateRequest &request) {
   ImGui::PopStyleVar();
   ImGui::Unindent(indent);
   ImGui::Dummy(ImVec2(0, inset));
+#ifdef LEARNBOY_MOBILE
+  mobile::drag_scroll();
+#endif
   ImGui::EndChild();
 }
 

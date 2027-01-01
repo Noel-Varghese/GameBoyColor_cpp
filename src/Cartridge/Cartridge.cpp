@@ -3,6 +3,7 @@
 #include <mutex>
 #include <set>
 #include "Cartridge.h"
+#include "../ARCHIVE/Archive.h"
 #include "../STATE/CRC32.h"
 #include "../STATE/StateStream.h"
 #include <ctime>
@@ -103,21 +104,30 @@ static const uint8_t kNintendoLogo[48] = { //Nintendo logo
 };
 
 bool Cartridge::load(const char* path, const std::string &save_override){
-  std::ifstream file(path, std::ios::binary | std::ios::ate);
-  if (!file) {
-    Log_ERROR("COULD NOT OPEN THE FILE");
-    return false;
-  }
-  std::streamsize size = file.tellg();
-  if(size < 0x150 || size > MAX_CART_SIZE){
-    Log_ERROR("INVALID ROM SIZE");
-    return false;
-  }
-  std::vector<uint8_t> data((size_t)size);
-  file.seekg(0, std::ios::beg);
-  if(!file.read(reinterpret_cast<char*>(data.data()), size)){
-    Log_ERROR("FAILED TO LOAD ROM");
-    return false;
+  std::vector<uint8_t> data;
+  if (archive::is_archive(path)) {
+    std::string why;
+    if (!archive::extract(path, data, why)) {
+      Log_ERROR("COULD NOT OPEN THE ARCHIVE: " + why);
+      return false;
+    }
+  } else {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) {
+      Log_ERROR("COULD NOT OPEN THE FILE");
+      return false;
+    }
+    std::streamsize size = file.tellg();
+    if(size < 0x150 || size > MAX_CART_SIZE){
+      Log_ERROR("INVALID ROM SIZE");
+      return false;
+    }
+    data.resize((size_t)size);
+    file.seekg(0, std::ios::beg);
+    if(!file.read(reinterpret_cast<char*>(data.data()), size)){
+      Log_ERROR("FAILED TO LOAD ROM");
+      return false;
+    }
   }
   std::string sav = path;
   size_t dot = sav.find_last_of('.');
@@ -127,9 +137,10 @@ bool Cartridge::load(const char* path, const std::string &save_override){
   sav += ".sav";
   if (!save_override.empty())
     sav = save_override;
+  const size_t rom_bytes = data.size();
   if (!load_img(std::move(data), sav))
     return false;
-  Log_INFO("ROM loaded: " + std::string(path) + " ( " + std::to_string((long long)size) + " bytes )");
+  Log_INFO("ROM loaded: " + std::string(path) + " ( " + std::to_string((unsigned long long)rom_bytes) + " bytes )");
   return true;
 }
 
@@ -494,6 +505,7 @@ uint8_t Cartridge::read_ram(uint16_t address) const{
 void Cartridge::write_ram(uint16_t address, uint8_t value){
   if (address < 0xA000 || address > 0xBFFF)
     return;
+  RamBusy = true;
   if (mapper) {
     mapper->writeRam(address, value);
     return;

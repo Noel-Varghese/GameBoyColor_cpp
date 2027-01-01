@@ -1,6 +1,7 @@
 #include "LinkedState.h"
 #include "../Log/logger.h"
 #include "../SAVES/SaveStore.h"
+#include <algorithm>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -62,11 +63,12 @@ bool LinkedState::add(const std::string &rom) {
   console->apu.set_speed(speed_);
 
   if (!linked()) {
-    time_ = first_.dots();
+    time_ = seat(0).dots();
     done_[0] = 0;
     crashed_[0] = false;
     refresh_picture(0);
   }
+  seats_.push_back(console.get());
   extra_.push_back(std::move(console));
   done_[who] = 0;
   crashed_[who] = false;
@@ -97,11 +99,49 @@ bool LinkedState::load(int who, const std::string &rom) {
   return true;
 }
 
-void LinkedState::close() {
-  if (!linked())
-    return;
-  select(0);
+bool LinkedState::remove(int who) {
+  if (!linked() || who < 0 || who >= count())
+    return false;
+  GameBoyColor *gone = seats_[(size_t)who];
+  if (!gone->cart.sav_ram())
+    return false;
+  GameBoyColor *focus = &active();
+  focus->joypad.set(0);
+  focus->apu.use_speaker(false);
+  for (int i = who; i + 1 < count(); i++) {
+    done_[i] = done_[i + 1];
+    crashed_[i] = crashed_[i + 1];
+    shown_[i].swap(shown_[i + 1]);
+  }
+  seats_.erase(seats_.begin() + who);
+  if (gone == &first_)
+    first_.unload();
+  else
+    extra_.erase(std::find_if(extra_.begin(), extra_.end(),
+                              [gone](const std::unique_ptr<GameBoyColor> &e) { return e.get() == gone; }));
+  const auto still = std::find(seats_.begin(), seats_.end(), focus);
+  active_ = still != seats_.end() ? (int)(still - seats_.begin()) : std::min(who, count() - 1);
+  cable();
+  active().apu.use_speaker(true);
+  active().apu.set_volume(volume_);
+  return true;
+}
+
+bool LinkedState::close() {
+  const GameBoyColor *keep = &active();
+  for (int i = count() - 1; i >= 0 && linked(); i--)
+    if (seats_[(size_t)i] != keep && !remove(i))
+      return false;
+  return true;
+}
+
+void LinkedState::reset() {
+  active().joypad.set(0);
+  active().apu.use_speaker(false);
+  seats_.assign(1, &first_);
   extra_.clear();
+  active_ = 0;
+  first_.apu.set_headless(false);
   cable();
 }
 
@@ -157,7 +197,7 @@ void LinkedState::run_frame() {
   time_ += frame;
 }
 
-uint64_t LinkedState::clock() const { return linked() ? time_ : first_.dots(); }
+uint64_t LinkedState::clock() const { return linked() ? time_ : seats_[0]->dots(); }
 
 void LinkedState::refresh_picture(int who) {
   const uint32_t *px = seat(who).ppu.FrameBuffer();

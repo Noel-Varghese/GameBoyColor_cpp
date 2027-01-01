@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(LearnBoy VERSION 0.1.0 LANGUAGES C CXX)
+project(LearnBoy VERSION 0.2.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -40,6 +40,9 @@ endif()
 
 file(GLOB_RECURSE LEARNBOY_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp)
 list(FILTER LEARNBOY_SOURCES EXCLUDE REGEX "/src/ROM/")
+file(GLOB LEARNBOY_7Z_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/lzma/*.c)
+add_library(learnboy7z STATIC ${LEARNBOY_7Z_SOURCES})
+target_compile_options(learnboy7z PRIVATE $<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-O2 -w>)
 
 add_executable(learnboy
   ${LEARNBOY_SOURCES}
@@ -50,7 +53,7 @@ add_executable(learnboy
   ${IMGUI_DIR}/backends/imgui_impl_sdl3.cpp
   ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp)
 target_include_directories(learnboy PRIVATE ${IMGUI_DIR} ${IMGUI_DIR}/backends)
-target_link_libraries(learnboy PRIVATE ${LEARNBOY_SDL_LIBRARY})
+target_link_libraries(learnboy PRIVATE ${LEARNBOY_SDL_LIBRARY} learnboy7z)
 target_compile_options(learnboy PRIVATE
   $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra>
   $<$<AND:$<CONFIG:Release>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-O2>)
@@ -80,7 +83,7 @@ endif()
 install(TARGETS learnboy RUNTIME DESTINATION ${LEARNBOY_APP_DIR})
 install(FILES ${LEARNBOY_FONTS} DESTINATION ${LEARNBOY_APP_DIR}/assets/fonts)
 install(FILES README.md THIRD_PARTY_LICENSES.md DESTINATION ${LEARNBOY_DOC_DIR})
-install(FILES licenses/Apache-2.0.txt licenses/OFL-1.1.txt DESTINATION ${LEARNBOY_DOC_DIR}/licenses)
+install(FILES licenses/Apache-2.0.txt licenses/OFL-1.1.txt licenses/LZMA-SDK.txt DESTINATION ${LEARNBOY_DOC_DIR}/licenses)
 install(FILES ${IMGUI_DIR}/LICENSE.txt DESTINATION ${LEARNBOY_DOC_DIR}/licenses RENAME Dear-ImGui.txt)
 if(LEARNBOY_BUNDLE_SDL)
   install(FILES ${sdl3_SOURCE_DIR}/LICENSE.txt DESTINATION ${LEARNBOY_DOC_DIR}/licenses RENAME SDL3.txt)

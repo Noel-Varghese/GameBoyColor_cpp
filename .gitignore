@@ -10,8 +10,8 @@ imgui.ini
 *.bak
 gbc.log
 gbc.exe
-learnboy
-learnboy.exe
+/learnboy
+/learnboy.exe
 assets/
 backup_before_patch_*/
 
@@ -20,3 +20,14 @@ build/
 __pycache__/
 patch.sh
 PLATFORM/*/dist/
+
+PLATFORM/Android/deps/
+PLATFORM/Android/.gradle/
+PLATFORM/Android/.idea/
+PLATFORM/Android/**/.cxx/
+PLATFORM/Android/**/build/
+PLATFORM/Android/local.properties
+*.jks
+*.apk
+PLATFORM/Android/app/release/
+*.keystore

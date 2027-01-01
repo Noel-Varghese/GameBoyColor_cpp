@@ -22,17 +22,19 @@ private:
 class LinkedState {
 public:
   static constexpr int kMaxSeats = 4;
-  explicit LinkedState(GameBoyColor &first) : first_(first) {}
+  explicit LinkedState(GameBoyColor &first) : first_(first), seats_{&first} {}
 
-  int count() const { return (int)extra_.size() + 1; }
-  bool linked() const { return !extra_.empty(); }
-  GameBoyColor &seat(int i) { return i == 0 ? first_ : *extra_[(size_t)i - 1]; }
+  int count() const { return (int)seats_.size(); }
+  bool linked() const { return count() > 1; }
+  GameBoyColor &seat(int i) { return *seats_[(size_t)i]; }
   GameBoyColor &active() { return seat(active_); }
   int active_index() const { return active_; }
 
   bool add(const std::string &rom);
   bool load(int seat, const std::string &rom);
-  void close();
+  bool remove(int seat);
+  bool close();
+  void reset();
 
   void select(int seat);
   void next() { select((active_ + 1) % count()); }
@@ -55,6 +57,7 @@ private:
 
   GameBoyColor &first_;
   std::vector<std::unique_ptr<GameBoyColor>> extra_;
+  std::vector<GameBoyColor *> seats_;
   int active_ = 0;
   int speed_ = 100;
   float volume_ = 1.0f;

@@ -59,6 +59,7 @@ class Cartridge{
   uint8_t RamBank = 0;    // 08-0C selects the clock register
   bool RamEnabled = false;
   bool DirtyRam = false;
+  bool RamBusy = false;
   std::string save_path; //<rom name>.sav
   std::string claimed_save;
   bool claimSave(const std::string &path, bool wanted);
@@ -97,6 +98,11 @@ public:
     return !SavesDisabled && ((mapper && mapper->dirty()) || DirtyRam);
   }
   void FlushSaves();
+  bool TakeBusy() {
+    const bool busy = RamBusy;
+    RamBusy = false;
+    return busy;
+  }
   const std::string& SavePath() const { return save_path; } 
   void Unload() { loaded = false; }  
   void SetTilt(float rght, float up) {

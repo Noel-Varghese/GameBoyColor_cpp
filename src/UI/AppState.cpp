@@ -3,11 +3,15 @@
 #include "../Video/Shaders.h"
 #include <SDL3/SDL.h>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <vector>
+#ifdef LEARNBOY_MOBILE
+#include "../../PLATFORM/Mobile.h"
+#endif
 
 UISetting g_ui;
 
@@ -34,12 +38,24 @@ void Setting_load() {
     else if (key == "shader") in >> s.shader;
     else if (key == "rom_dir") s.rom_dir = val;
     else if (key == "font") s.font = val;
+#ifndef LEARNBOY_MOBILE
     else if (key == "font_size") in >> s.font_size;
+#endif
     else if (key == "text") in >> s.text[0] >> s.text[1] >> s.text[2];
     else if (key.rfind("key_", 0) == 0) {
       for (int i = 0; i < KeyMap::kButtons; i++)
         if (key.substr(4) == kButtonNames[i]) in >> s.keys.key[i][0] >> s.keys.key[i][1];
     }
+#ifdef LEARNBOY_MOBILE
+    else if (key == "theme") in >> s.theme;
+    else if (key == "opacity") in >> s.opacity;
+    else if (key == "link_view") in >> s.link_view;
+    else if (key.rfind("place_", 0) == 0) {
+      int side = -1, i = -1;
+      if (std::sscanf(key.c_str(), "place_%d_%d", &side, &i) == 2 && side >= 0 && side < 2 && i >= 0 && i < UI_CONTROLS)
+        in >> s.place[side][i].x >> s.place[side][i].y >> s.place[side][i].size;
+    }
+#endif
   }
   if (!keyed && !plain.empty()) {   
     std::istringstream in(plain[0]);
@@ -57,6 +73,16 @@ void Setting_load() {
   for (auto &row : s.keys.key)
     for (int &code : row)
       if (code && !Keys_allowed(code)) code = 0;
+#ifdef LEARNBOY_MOBILE
+  if (s.theme < 0 || s.theme >= UI_THEMES) s.theme = 0;
+  if (s.link_view < 0 || s.link_view > 1) s.link_view = 0;
+  if (s.opacity < 15 || s.opacity > 100) s.opacity = UISetting().opacity;
+  for (auto &side : s.place)
+    for (UIControl &c : side) {
+      if (!(c.x >= 0.0f && c.x <= 1.0f && c.y >= 0.0f && c.y <= 1.0f)) c.x = c.y = -1.0f;
+      if (!(c.size >= 0.6f && c.size <= 1.6f)) c.size = 1.0f;
+    }
+#endif
   std::error_code ec;
   if (!std::filesystem::is_directory(s.rom_dir, ec)) s.rom_dir = UISetting().rom_dir;
   g_ui = s;
@@ -75,8 +101,40 @@ void Setting_save() {
     << "text=" << g_ui.text[0] << ' ' << g_ui.text[1] << ' ' << g_ui.text[2] << '\n';
   for (int i = 0; i < KeyMap::kButtons; i++)
     f << "key_" << kButtonNames[i] << '=' << g_ui.keys.key[i][0] << ' ' << g_ui.keys.key[i][1] << '\n';
+#ifdef LEARNBOY_MOBILE
+  f << "theme=" << g_ui.theme << '\n' << "opacity=" << g_ui.opacity << '\n' << "link_view=" << g_ui.link_view << '\n';
+  for (int side = 0; side < 2; side++)
+    for (int i = 0; i < UI_CONTROLS; i++) {
+      const UIControl &c = g_ui.place[side][i];
+      if (c.x >= 0.0f || c.size != 1.0f)
+        f << "place_" << side << '_' << i << '=' << c.x << ' ' << c.y << ' ' << c.size << '\n';
+    }
+#endif
 }
 
+#ifdef LEARNBOY_MOBILE
+void Dialog_open(Pick what, SDL_Window *, const std::string &start) {
+  const std::filesystem::path root = DataDir();
+  const std::string games = (root / "ROMS").string(), scratch = (root / "PICKED").string();
+  const int id = static_cast<int>(what);
+  switch (what) {
+  case Pick::Rom:        platform::pick_file(id, games, "gb;gbc;zip;7z", false); break;
+  case Pick::RomFolder:  platform::pick_folder(id, games, "gb;gbc;zip;7z"); break;
+  case Pick::RomFiles:   platform::pick_file(id, games, "gb;gbc;zip;7z", true); break;
+  case Pick::ListImport:
+  case Pick::ImportSave: platform::pick_file(id, scratch, "sav", false); break;
+  case Pick::ListExport:
+  case Pick::ExportSave: platform::create_file(id, scratch, std::filesystem::path(start).filename().string()); break;
+  case Pick::Font:       platform::pick_file(id, scratch, "ttf;otf", false); break;
+  default: break;
+  }
+}
+
+Pick Dialog_poll(std::string &path) {
+  int what = 0;
+  return platform::take_picked(what, path) ? static_cast<Pick>(what) : Pick::None;
+}
+#else
 static std::mutex dialog_lock;
 static Pick done = Pick::None;
 static std::string done_path;
@@ -90,7 +148,7 @@ static void SDLCALL onPicked(void *ud, const char *const *files, int) {
 }
 
 void Dialog_open(Pick what, SDL_Window* win, const std::string& start) {
-  static const SDL_DialogFileFilter rom[] = {{"Game Boy ROMs", "gb;gbc"}};
+  static const SDL_DialogFileFilter rom[] = {{"Game Boy ROMs", "gb;gbc;zip;7z"}};
   static const SDL_DialogFileFilter sav[] = {{"Save files", "sav"}};
   static const SDL_DialogFileFilter font[] = {{"Fonts", "ttf;otf"}};
   void* ud = reinterpret_cast<void*>(static_cast<intptr_t>(what));
@@ -116,3 +174,4 @@ Pick Dialog_poll(std::string& path) {
   done = Pick::None;
   return what;
 }
+#endif

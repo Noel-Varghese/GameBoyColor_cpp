@@ -44,6 +44,7 @@ preventing refrence problems and ownership
   int save_slot = 1;
 
   bool load(const std::string &rom, const std::string &save_path = "");
+  void unload();
   bool step();
   bool frame_done();
   uint64_t dots() const { return total_dots; }

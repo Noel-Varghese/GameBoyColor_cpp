@@ -1,0 +1,77 @@
+plugins {
+    id 'com.android.application'
+}
+
+def repo = file("${rootDir}/../..")
+def cmakeText = new File(repo, 'CMakeLists.txt').text
+def appVersion = (cmakeText =~ /project\(LearnBoy VERSION ([0-9.]+)/)[0][1]
+def sdlTag = (cmakeText =~ /set\(LEARNBOY_SDL_TAG (\S+)/)[0][1]
+def parts = appVersion.tokenize('.').collect { it as int }
+def deps = file("${rootDir}/deps")
+def sdlDir = new File(deps, "SDL-${sdlTag}")
+def notices = new File(deps, 'assets/licenses')
+
+if (!new File(repo, 'GUI/imgui/imgui.cpp').exists()) {
+    throw new GradleException('Dear ImGui is missing. Run: git submodule update --init GUI/imgui')
+}
+
+if (!new File(sdlDir, 'CMakeLists.txt').exists()) {
+    deps.mkdirs()
+    def archive = new File(deps, "${sdlTag}.zip")
+    new URI("https://github.com/libsdl-org/SDL/archive/refs/tags/${sdlTag}.zip").toURL().withInputStream { input ->
+        archive.withOutputStream { it << input }
+    }
+    ant.unzip(src: archive, dest: deps)
+    archive.delete()
+}
+
+notices.mkdirs()
+ant.copy(file: new File(repo, 'THIRD_PARTY_LICENSES.md'), todir: notices, overwrite: true)
+ant.copy(file: new File(repo, 'GUI/imgui/LICENSE.txt'), tofile: new File(notices, 'Dear-ImGui.txt'), overwrite: true)
+ant.copy(file: new File(sdlDir, 'LICENSE.txt'), tofile: new File(notices, 'SDL3.txt'), overwrite: true)
+
+android {
+    namespace = 'io.github.noelvarghese.learnboy'
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = 'io.github.noelvarghese.learnboy'
+        minSdk = 24
+        targetSdk = 35
+        versionName = appVersion
+        versionCode = parts[0] * 10000 + parts[1] * 100 + parts[2]
+        ndk {
+            abiFilters.add('arm64-v8a')
+        }
+        externalNativeBuild {
+            cmake {
+                arguments.addAll(["-DLEARNBOY_SDL_SOURCE=${sdlDir.absolutePath.replace('\\', '/')}".toString(),
+                                  '-DCMAKE_BUILD_TYPE=Release'])
+            }
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDir(new File(sdlDir, 'android-project/app/src/main/java'))
+            assets.srcDir(new File(deps, 'assets'))
+            assets.srcDir(file("${rootDir}/art"))
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file('CMakeLists.txt')
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}

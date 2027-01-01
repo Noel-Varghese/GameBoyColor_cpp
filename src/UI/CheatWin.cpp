@@ -2,6 +2,9 @@
 #include "UI.h"
 #include "../CheatEngine/CheatManager.h"
 #include "imgui.h"
+#ifdef LEARNBOY_MOBILE
+#include "../../PLATFORM/Mobile.h"
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -111,6 +114,9 @@ void CheatWindow::draw(CheatManager &cheats, const std::string &game) {
 
     if (focused_ && !busy && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
       open_ = false;
+#ifdef LEARNBOY_MOBILE
+    mobile::drag_scroll();
+#endif
   }
   ImGui::End();
   if (!open_)
@@ -200,6 +206,9 @@ void CheatWindow::drawList(CheatManager &cheats, float height) {
     }
     ImGui::PopID();
   }
+#ifdef LEARNBOY_MOBILE
+  mobile::drag_scroll();
+#endif
   ImGui::EndTable();
 
   if (toggled) {

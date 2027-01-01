@@ -102,3 +102,10 @@ These ship in `assets/fonts/`, unchanged.
 | Droid Sans | Digitized data copyright © 2007, Google Corporation | [Apache 2.0](licenses/Apache-2.0.txt) |
 | Cousine | Digitized data copyright (c) 2010 Google Corporation | [SIL OFL 1.1](licenses/OFL-1.1.txt) |
 | Karla | Copyright (c) 2011, Jonathan Pinhorn, with Reserved Font Names "Karla" and "Karla Tamil" | [SIL OFL 1.1](licenses/OFL-1.1.txt) |
+
+## LZMA SDK (7z reading)
+
+https://github.com/ip7z/7zip (release 26.07)
+
+The files in `third_party/lzma/` are unmodified. Igor Pavlov placed them in the
+public domain; the text is in `licenses/LZMA-SDK.txt`.

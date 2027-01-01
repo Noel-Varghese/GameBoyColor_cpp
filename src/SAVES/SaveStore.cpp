@@ -1,4 +1,5 @@
 #include "SaveStore.h"
+#include "../ARCHIVE/Archive.h"
 #include "../Log/logger.h"
 #include <algorithm>
 #include <cctype>
@@ -6,10 +7,18 @@
 #include <fstream>
 #include <sstream>
 
+#ifdef LEARNBOY_MOBILE
+#include "../../PLATFORM/Mobile.h"
+#endif
 namespace fs = std::filesystem;
 
 namespace {
 const std::string kBackupMark = " (backup ";
+#ifdef LEARNBOY_MOBILE
+const std::string kKeptIn = "under Older copies";
+#else
+const std::string kKeptIn = "in SAV/BCK";
+#endif
 constexpr uintmax_t kExtraBytes = 128 * 1024;
 constexpr int kStateSlots = 10;
 
@@ -78,10 +87,19 @@ SaveStore::SaveStore(fs::path root) : root_(std::move(root)) {
 }
 
 uint64_t SaveStore::hash_rom(const std::string &rom) {
+  uint64_t hash = 0xcbf29ce484222325ULL;
+  if (archive::is_archive(rom)) {
+    std::vector<uint8_t> data;
+    std::string why;
+    if (!archive::extract(rom, data, why) || data.size() < 0x150)
+      return 0;
+    for (uint8_t byte : data)
+      hash = (hash ^ byte) * 0x100000001b3ULL;
+    return hash;
+  }
   std::ifstream in(rom, std::ios::binary);
   if (!in)
     return 0;
-  uint64_t hash = 0xcbf29ce484222325ULL;
   char block[65536];
   size_t total = 0;
   while (in.read(block, sizeof(block)) || in.gcount() > 0) {
@@ -210,7 +228,16 @@ bool SaveStore::backup(const fs::path &sav, std::string &message) const {
   if (!fs::exists(sav, ec))
     return true;
   const Game *g = by_sav(sav.filename().string());
-  const std::string base = (g ? g->state : sav.stem().string()) + kBackupMark + now_text();
+  const std::string owner = g ? g->state : sav.stem().string();
+  std::vector<char> current, kept;
+  if (read_file(sav, current))
+    for (const File &f : list_sav_files(backup_dir())) {
+      const std::string stem = f.path.stem().string();
+      if (without_backup_mark(stem) == owner && stem != owner + kBackupMark + "before load)" &&
+          f.size == current.size() && read_file(f.path, kept) && kept == current)
+        return true;
+    }
+  const std::string base = owner + kBackupMark + now_text();
   fs::path copy = backup_dir() / (base + ").sav");
   for (int n = 2; fs::exists(copy, ec); n++)
     copy = backup_dir() / (base + " " + std::to_string(n) + ").sav");
@@ -263,7 +290,7 @@ bool SaveStore::import(const fs::path &sav, const fs::path &from, std::string &m
     if (g.sav == current_name)
       g.sav = name;
   write_index();
-  message = "Imported " + name + ". The old save is in SAV/BCK";
+  message = "Imported " + name + ". The old save is " + kKeptIn;
   return true;
 }
 
@@ -278,6 +305,12 @@ bool SaveStore::export_to(const fs::path &sav, fs::path to, std::string &message
   }
   fs::copy_file(sav, to, fs::copy_options::overwrite_existing, ec);
   message = ec ? "Export failed: " + ec.message() : "Exported to " + to.string();
+#ifdef LEARNBOY_MOBILE
+  if (!ec) {
+    platform::file_written(to.string());
+    message = "Exported " + to.filename().string();
+  }
+#endif
   return !ec;
 }
 
@@ -317,7 +350,7 @@ bool SaveStore::remove(const fs::path &sav, std::string &message) {
     return false;
   std::error_code ec;
   fs::remove(sav, ec);
-  message = ec ? "Delete failed: " + ec.message() : "Deleted. A copy is in SAV/BCK";
+  message = ec ? "Delete failed: " + ec.message() : "Deleted. A copy is " + kKeptIn;
   return !ec;
 }
 

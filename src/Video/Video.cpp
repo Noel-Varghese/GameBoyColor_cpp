@@ -1,8 +1,15 @@
 #include "Video.h"
 #include "Shaders.h"
 #include <SDL3/SDL.h>
+#ifdef LEARNBOY_MOBILE
+#include <GLES3/gl3.h>
+#include <string>
+constexpr GLenum kPixelOrder = GL_RGBA, kPixelType = GL_UNSIGNED_BYTE;
+#else
 #define GL_GLEXT_PROTOTYPES
 #include <SDL3/SDL_opengl.h>
+constexpr GLenum kPixelOrder = GL_BGRA, kPixelType = GL_UNSIGNED_INT_8_8_8_8_REV;
+#endif
 
 #define GL_FUNCS(X) \
   X(glCreateShader) X(glShaderSource) X(glCompileShader) X(glGetShaderiv) \
@@ -23,15 +30,28 @@ static GLuint program = 0, vao = 0, texture = 0;
 static GLint u_mode, u_bright, u_out;
 
 bool Video_setAttributes() {
+#ifdef LEARNBOY_MOBILE
+  return SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) &&
+         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0) &&
+         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
   return SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) &&
          SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3) &&
          SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE) &&
          SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+#endif
 }
 
 static GLuint compile(GLenum type, const char* src) {
   GLuint s = p_glCreateShader(type);
+#ifdef LEARNBOY_MOBILE
+  std::string es = src;
+  es.replace(0, es.find('\n'), "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;");
+  const char *text = es.c_str();
+  p_glShaderSource(s, 1, &text, nullptr);
+#else
   p_glShaderSource(s, 1, &src, nullptr);
+#endif
   p_glCompileShader(s);
   GLint ok = 0;
   p_glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
@@ -43,6 +63,14 @@ static GLuint compile(GLenum type, const char* src) {
     return 0;
   }
   return s;
+}
+
+static void matchPixelOrder() {
+#ifdef LEARNBOY_MOBILE
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_A, GL_ONE);
+#endif
 }
 
 bool Video_init(SDL_Window* win) {
@@ -75,8 +103,8 @@ bool Video_init(SDL_Window* win) {
   p_glGenVertexArrays(1, &vao);
   p_glGenTextures(1, &texture);
   p_glBindTexture(GL_TEXTURE_2D, texture);
-  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 160, 144, 0, GL_BGRA,
-                 GL_UNSIGNED_INT_8_8_8_8_REV, nullptr);
+  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 160, 144, 0, kPixelOrder, kPixelType, nullptr);
+  matchPixelOrder();
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -108,14 +136,31 @@ unsigned Video_createImage(const uint32_t* argb, int w, int h) {
   GLuint id = 0;
   p_glGenTextures(1, &id);
   p_glBindTexture(GL_TEXTURE_2D, id);
-  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, w, h, 0, GL_BGRA,
-                 GL_UNSIGNED_INT_8_8_8_8_REV, argb);
+  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, kPixelOrder, kPixelType, argb);
+  matchPixelOrder();
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
   return id;
 }
+
+#ifdef LEARNBOY_MOBILE
+unsigned Video_createSprite(const uint32_t* argb, int w, int h) {
+  if (!context) return 0;
+  GLuint id = 0;
+  p_glGenTextures(1, &id);
+  p_glBindTexture(GL_TEXTURE_2D, id);
+  p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, kPixelOrder, kPixelType, argb);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_BLUE);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_B, GL_RED);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  return id;
+}
+#endif
 
 void Video_deleteImage(unsigned id) {
   const GLuint tex = id;
@@ -131,8 +176,7 @@ void Video_drawGame(const uint32_t* pixels, float x, float y, float w, float h,
   p_glDisable(GL_SCISSOR_TEST);
   p_glActiveTexture(GL_TEXTURE0);
   p_glBindTexture(GL_TEXTURE_2D, texture);
-  p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 160, 144, GL_BGRA,
-                    GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
+  p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 160, 144, kPixelOrder, kPixelType, pixels);
   p_glUseProgram(program);
   p_glUniform1i(u_mode, shader);
   p_glUniform1f(u_bright, bright);

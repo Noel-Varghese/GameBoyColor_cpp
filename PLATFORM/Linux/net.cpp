@@ -14,13 +14,17 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#if defined(__linux__) && !defined(__ANDROID__)
+#define LEARNBOY_RFCOMM
+#endif
+
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
 
 namespace platform {
 namespace {
-#ifdef __linux__
+#ifdef LEARNBOY_RFCOMM
 constexpr int kRfcomm = 3;
 constexpr int kHci = 1;
 constexpr int kAdapters = 16;
@@ -87,7 +91,7 @@ Socket tcp_connect(const std::string &host, const std::string &port, std::string
 }
 
 Socket bluetooth_listen(uint8_t channel) {
-#ifdef __linux__
+#ifdef LEARNBOY_RFCOMM
   int fd = ::socket(AF_BLUETOOTH, SOCK_STREAM, kRfcomm);
   if (fd < 0)
     return kNoSocket;
@@ -107,7 +111,7 @@ Socket bluetooth_listen(uint8_t channel) {
 }
 
 Socket bluetooth_connect(const uint8_t (&mac)[6], uint8_t channel, std::string &problem) {
-#ifdef __linux__
+#ifdef LEARNBOY_RFCOMM
   int fd = ::socket(AF_BLUETOOTH, SOCK_STREAM, kRfcomm);
   int result = -1;
   if (fd >= 0) {
@@ -198,7 +202,7 @@ void drop(Socket &socket) {
 }
 
 bool bluetooth_supported() {
-#ifdef __linux__
+#ifdef LEARNBOY_RFCOMM
   return true;
 #else
   return false;
@@ -224,7 +228,7 @@ std::vector<std::string> ip_addresses() {
 
 std::vector<std::string> bluetooth_addresses() {
   std::vector<std::string> found;
-#ifdef __linux__
+#ifdef LEARNBOY_RFCOMM
   int fd = ::socket(AF_BLUETOOTH, SOCK_RAW, kHci);
   if (fd < 0)
     return found;

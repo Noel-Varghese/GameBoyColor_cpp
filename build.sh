@@ -60,6 +60,14 @@ SOURCES+=(
   "$IMGUI"/backends/imgui_impl_opengl3.cpp
 )
 
+CDIR=$(mktemp -d)
+trap 'rm -rf "$CDIR"' EXIT
+for c in third_party/lzma/*.c; do
+  obj="$CDIR/$(basename "${c%.c}").o"
+  gcc -O2 -w -c "$c" -o "$obj"
+  SOURCES+=("$obj")
+done
+
 echo "building ($MODE): ${#SOURCES[@]} source files"
 g++ $FLAGS "${SOURCES[@]}" $SDL_FLAGS -o "$OUT"
 echo "built ./$OUT"

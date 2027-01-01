@@ -1,4 +1,5 @@
 #include "UI.h"
+#include "../ARCHIVE/Archive.h"
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_opengl3.h"
@@ -20,6 +21,12 @@
 #include <string>
 #include <vector>
 
+#ifdef LEARNBOY_MOBILE
+#include "DataDir.h"
+#include "imgui_internal.h"
+#include "../../PLATFORM/Mobile.h"
+#endif
+
 static SDL_Window* ui_window = nullptr;
 static const char *launcher_banner = nullptr;
 
@@ -32,7 +39,9 @@ static float layoutScale() { return g_ui.font_size * screen_scale / 13.0f; }
 
 float UI_px(float v) { return std::floor(v * layoutScale()); }
 
+#ifndef LEARNBOY_MOBILE
 static float softPx(float v) { return std::floor(v * (layoutScale() + screen_scale) * 0.5f); }
+#endif
 
 int UI_MenuHeight() {
   return std::max(24, (int)std::ceil(g_ui.font_size * screen_scale) + 2 * (int)UI_px(3));
@@ -96,6 +105,12 @@ static void ApplyTheme() {
   c[ImGuiCol_ScrollbarGrabActive]  = ImVec4(accent.x, accent.y, accent.z, 0.85f);   
   c[ImGuiCol_Separator]        = ImVec4(1.0f, 1.0f, 1.0f, 0.08f);
 
+#ifdef LEARNBOY_MOBILE
+  s.FramePadding = ImVec2(12, 8);
+  s.ItemSpacing = ImVec2(10, 8);
+  s.ScrollbarSize = 0.0f;
+  s.GrabMinSize = 22.0f;
+#endif
   s.ScaleAllSizes(layoutScale());
   s.FontSizeBase = (float)g_ui.font_size;
   s.FontScaleDpi = screen_scale;
@@ -118,10 +133,29 @@ void UI_refreshLook() {
 UI_SliderResult UI_slider(const char *name, int *value, int low, int high, const char *unit, float width) {
   UI_SliderResult result;
   ImGui::PushID(name);
+  ImGui::TextUnformatted(name);
+  ImGui::SameLine();
+  ImGui::TextColored(accent_color, "%d%s", *value, unit);
   ImGui::SetNextItemWidth(width);
+#ifdef LEARNBOY_MOBILE
+  static ImGuiID held = 0;
+  static double held_at = 0;
+  static int before = 0;
+  const int was = *value;
+#endif
   result.changed = ImGui::SliderInt("##slider", value, low, high, "");
   result.released = ImGui::IsItemDeactivatedAfterEdit();
-  ImGui::Text("%s  %d%s", name, *value, unit);
+#ifdef LEARNBOY_MOBILE
+  if (ImGui::IsItemActivated()) {
+    held = ImGui::GetItemID();
+    held_at = ImGui::GetIO().MouseClickedTime[0];
+    before = was;
+  } else if (held == ImGui::GetItemID() && mobile::scrolled(held_at)) {
+    *value = before;
+    result.changed = result.released = true;
+    held = 0;
+  }
+#endif
   ImGui::PopID();
   return result;
 }
@@ -157,7 +191,8 @@ static void scanRoms() {
     std::string ext = entry.path().extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c){ return (char)std::tolower(c); });
-    if (ext == ".gb" || ext == ".gbc")
+    if (ext == ".gb" || ext == ".gbc" ||
+        (archive::is_archive(entry.path().string()) && archive::has_rom(entry.path().string())))
       games.push_back({entry.path().stem().string(), entry.path().string()});
   }
   std::sort(games.begin(), games.end(),
@@ -170,6 +205,7 @@ enum class Tab { Games, Sav, Shaders, Settings };
 static Tab current_tab = Tab::Games;
 
 // A sidebar button. The active one gets a colored fill, border and glow.
+#ifndef LEARNBOY_MOBILE
 static bool sidebarButton(const char* label, bool active, float width){
   if (active) ImGui::PushStyleColor(ImGuiCol_Button,
       ImVec4(accent_color.x, accent_color.y, accent_color.z, 0.18f));
@@ -184,9 +220,11 @@ static bool sidebarButton(const char* label, bool active, float width){
   }
   return clicked;
 }
+#endif
 
 // Bar showing the folder we are scanning
 
+#ifndef LEARNBOY_MOBILE
 static void drawPathBar(float width){
   const float h = UI_px(42);
   ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -206,6 +244,7 @@ static void drawPathBar(float width){
   dl->PopClipRect();  
   ImGui::Dummy(ImVec2(width, h));   
 }
+#endif
 
 static bool drawGameCard(const GameEntry& g, ImVec2 size){
   ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -215,6 +254,10 @@ static bool drawGameCard(const GameEntry& g, ImVec2 size){
   bool clicked = ImGui::InvisibleButton("card", size);   // invisible = we draw it ourselves
   ImGui::PopID();
   bool hovered = ImGui::IsItemHovered();
+#ifdef LEARNBOY_MOBILE
+  const ImVec2 dragged = ImGui::GetMouseDragDelta(0);
+  if (dragged.x != 0.0f || dragged.y != 0.0f) clicked = false;
+#endif
   if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 
   ImDrawList* dl = ImGui::GetWindowDrawList();
@@ -245,8 +288,94 @@ static bool drawGameCard(const GameEntry& g, ImVec2 size){
 }
 
 
+static void drawContent(float cw) {
+  if (current_tab != Tab::Sav) {
+#ifdef LEARNBOY_MOBILE
+    if (current_tab == Tab::Games) {
+      const float half = std::floor((cw - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
+      if (ImGui::Button("Add folder", ImVec2(half, UI_px(42))))
+        Dialog_open(Pick::RomFolder, ui_window);
+      ImGui::SameLine();
+      if (ImGui::Button("Add files", ImVec2(half, UI_px(42))))
+        Dialog_open(Pick::RomFiles, ui_window);
+    }
+#else
+    const float find = std::max(UI_px(130), ImGui::CalcTextSize("File location").x + UI_px(24));
+    drawPathBar(cw - find - UI_px(20));
+    ImGui::SameLine();
+    if (ImGui::Button("File location", ImVec2(find, UI_px(42))))
+      Dialog_open(Pick::RomFolder, ui_window, rom_dir);
+#endif
+    ImGui::Dummy(ImVec2(0, 10));
+  }
+  if (current_tab == Tab::Games) {
+    if (games.empty())
+#ifdef LEARNBOY_MOBILE
+      ImGui::TextWrapped("No games yet. Tap Add folder to take every game in a folder, or Add files to pick them.");
+    const float gap = UI_px(12);
+    const int cols = std::max(2, (int)((cw + gap) / (UI_px(130) + gap)));
+    const float side = std::floor((cw - (cols - 1) * gap) / cols);
+    const ImVec2 card(side, std::floor(side * 1.15f));
+#else
+      ImGui::TextWrapped("No .gb, .gbc, .zip or .7z games found in that folder.");
+
+    const ImVec2 card(softPx(180), softPx(230));
+    const float gap = UI_px(18);
+    int cols = (int)((cw + gap) / (card.x + gap));
+    if (cols < 1) cols = 1;
+#endif
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+    for (int i = 0; i < (int)games.size(); i++) {
+      if (i % cols != 0) ImGui::SameLine();
+      if (drawGameCard(games[i], card))
+        launch_path = games[i].path;
+    }
+    ImGui::PopStyleVar();
+  }else if (current_tab == Tab::Settings) {
+    SettingsTab_draw(ui_window, cw);
+  } else if (current_tab == Tab::Shaders) {
+    for (int i = 0; i < SHADER_COUNT; i++)
+      if (ImGui::RadioButton(SHADER_NAMES[i], &g_ui.shader, i)) Setting_save();
+  } else {
+    SavesTab_draw(ui_window, cw);
+  }
+}
+
 // screen
 static void DrawLauncherUI() {
+#ifdef LEARNBOY_MOBILE
+  const SDL_FRect safe = mobile::safe_area(ui_window);
+  ImGui::SetNextWindowPos(ImVec2(safe.x, safe.y));
+  ImGui::SetNextWindowSize(ImVec2(safe.w, safe.h));
+  ImGui::Begin("Launcher", nullptr,
+               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+               ImGuiWindowFlags_NoSavedSettings);
+  if (launcher_banner) {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(accent_color, "%s", launcher_banner);
+    ImGui::PopTextWrapPos();
+  }
+  const char* labels[] = { "Games", "Sav", "Shaders", "Settings" };
+  const mobile::Icon icons[] = { mobile::Icon::Games, mobile::Icon::Save, mobile::Icon::Sparkle, mobile::Icon::Gear };
+  const float gap = ImGui::GetStyle().ItemSpacing.x;
+  const float tab = std::floor((ImGui::GetContentRegionAvail().x - 3 * gap) / 4);
+  for (int i = 0; i < 4; i++) {
+    if (i) ImGui::SameLine();
+    if (mobile::tile(icons[i], labels[i], tab, UI_px(64), (int)current_tab == i)) {
+      current_tab = (Tab)i;
+      SettingsTab_cancel();
+    }
+  }
+  if (launcher_can_resume && ImGui::Button("Back to game", ImVec2(-1, 0))) launcher_back = true;
+  ImGui::Dummy(ImVec2(0, UI_px(4)));
+  ImGui::BeginChild("content", ImVec2(0, 0));
+  drawContent(ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ScrollbarSize);
+  mobile::drag_scroll();
+  ImGui::EndChild();
+  ImGui::End();
+}
+#else
   const float margin = 14.0f;
   const ImVec2 ds = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowPos(ImVec2(margin, margin));   
@@ -296,43 +425,13 @@ static void DrawLauncherUI() {
   ImGui::BeginChild("content", ImVec2(0, 0));
   ImGui::Indent(UI_px(16));
   const float cw = ImGui::GetContentRegionAvail().x - UI_px(16);
-  if (current_tab != Tab::Sav) {
-    const float find = std::max(UI_px(130), ImGui::CalcTextSize("File location").x + UI_px(24));
-    drawPathBar(cw - find - UI_px(20));
-    ImGui::SameLine();
-    if (ImGui::Button("File location", ImVec2(find, UI_px(42))))
-      Dialog_open(Pick::RomFolder, ui_window, rom_dir);
-    ImGui::Dummy(ImVec2(0, 10));
-  }
-  if (current_tab == Tab::Games) {
-    if (games.empty())
-      ImGui::TextWrapped("No .gb or .gbc files found in that folder.");
-
-    const ImVec2 card(softPx(180), softPx(230));
-    const float gap = UI_px(18);
-    int cols = (int)((cw + gap) / (card.x + gap));
-    if (cols < 1) cols = 1;
-
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
-    for (int i = 0; i < (int)games.size(); i++) {
-      if (i % cols != 0) ImGui::SameLine();
-      if (drawGameCard(games[i], card))
-        launch_path = games[i].path;
-    }
-    ImGui::PopStyleVar();
-  }else if (current_tab == Tab::Settings) {
-    SettingsTab_draw(ui_window, cw);
-  } else if (current_tab == Tab::Shaders) {
-    for (int i = 0; i < SHADER_COUNT; i++)
-      if (ImGui::RadioButton(SHADER_NAMES[i], &g_ui.shader, i)) Setting_save();
-  } else {
-    SavesTab_draw(ui_window, cw);
-  }
+  drawContent(cw);
   ImGui::Unindent(UI_px(16));
   ImGui::EndChild();
 
   ImGui::End();
 }
+#endif
 
 void UI_init(SDL_Window* window) {
   ui_window = window;
@@ -340,9 +439,19 @@ void UI_init(SDL_Window* window) {
   ImGui::CreateContext();
   ImGui::GetIO().IniFilename = nullptr;
   Setting_load();           
+#ifdef LEARNBOY_MOBILE
+  g_ui.rom_dir = (DataDir() / "ROMS").string();
+  std::error_code made;
+  std::filesystem::create_directories(g_ui.rom_dir, made);
+  ImGui::GetIO().MouseDragThreshold = 24.0f;
+#endif
   rom_dir = g_ui.rom_dir;
   ImGui_ImplSDL3_InitForOpenGL(window, SDL_GL_GetCurrentContext());
+#ifdef LEARNBOY_MOBILE
+  ImGui_ImplOpenGL3_Init("#version 300 es");
+#else
   ImGui_ImplOpenGL3_Init("#version 330 core");
+#endif
   UI_refreshLook();
 }
 
@@ -358,9 +467,11 @@ std::string UIRunLauncher(bool canResume, const char *banner, bool settings) {
   launcher_banner = banner;
   launcher_can_resume = canResume;
   launcher_back = false;
-  if (settings) current_tab = Tab::Settings;
-  else if (canResume) current_tab = Tab::Games;
+  current_tab = settings ? Tab::Settings : Tab::Games;
   SettingsTab_cancel();
+#ifdef LEARNBOY_MOBILE
+  mobile::close_editor();
+#endif
   scanRoms();
   while (true) {
     SDL_Event e;
@@ -372,13 +483,23 @@ std::string UIRunLauncher(bool canResume, const char *banner, bool settings) {
         return ""; // window closed
       if (canResume &&e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE)
 	return UI_RESUME;
+#ifdef LEARNBOY_MOBILE
+      if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_AC_BACK) {
+        if (ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+          ImGui::ClosePopupToLevel(0, false);
+        else if (!mobile::editing())
+          return canResume ? UI_RESUME : "";
+        else
+          mobile::close_editor();
+      }
+#endif
     }
     std::string picked;
     const Pick what = Dialog_poll(picked);
     if (what == Pick::Rom) launch_path = picked;
     else if (what == Pick::ListImport || what == Pick::ListExport) SavesTab_picked(what, picked);
     else if (what == Pick::Font) SettingsTab_fontPicked(picked);
-    else if (what == Pick::RomFolder) {
+    else if (what == Pick::RomFolder || what == Pick::RomFiles) {
       rom_dir = g_ui.rom_dir = std::filesystem::path(picked).string();
       Setting_save();
       scanRoms();
@@ -387,6 +508,10 @@ std::string UIRunLauncher(bool canResume, const char *banner, bool settings) {
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
+#ifdef LEARNBOY_MOBILE
+    if (mobile::editing()) mobile::draw_editor(ui_window);
+    else
+#endif
     DrawLauncherUI();
     ImGui::Render();
 

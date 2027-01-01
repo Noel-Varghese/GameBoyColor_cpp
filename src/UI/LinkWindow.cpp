@@ -2,6 +2,9 @@
 #include "UI.h"
 #include "../LINK/NetLink.h"
 #include "imgui.h"
+#ifdef LEARNBOY_MOBILE
+#include "../../PLATFORM/Mobile.h"
+#endif
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -85,6 +88,9 @@ void LinkWindow_draw(NetLink &net) {
         net.close();
       break;
     }
+#ifdef LEARNBOY_MOBILE
+    mobile::drag_scroll();
+#endif
   }
   ImGui::End();
 }
